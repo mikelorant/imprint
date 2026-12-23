@@ -1,0 +1,35 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Build pure-Go binaries into bin/
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go build -o bin/ ./cmd/...
+
+  test:
+    desc: Run all tests
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go test ./...
+
+  vet:
+    desc: Run go vet
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go vet ./...
+
+  render:
+    desc: Render a package-local document to a PNG with the spike CLI
+    vars:
+      DIR: '{{.DIR | default "testdata/probe/page"}}'
+      HTML: '{{.HTML | default "index.html"}}'
+      OUT: '{{.OUT | default "bin/render.png"}}'
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - mkdir -p "$(dirname '{{.OUT}}')"
+      - go run ./cmd/spike -dir '{{.DIR}}' -html '{{.HTML}}' -out '{{.OUT}}' {{.CLI_ARGS}}
