@@ -147,26 +147,21 @@ func decodePaletted(t *testing.T, data []byte) *image.Paletted {
 }
 
 // previewWeight runs the full pipeline using the local Withings envelope fixture
-// so it never touches the live HTTP source or destination.
+// so it never touches the live HTTP source or destination. Go reads TZ once, at
+// start, so rendering runs in a child process.
 func previewWeight(t *testing.T, tz string) []byte {
 	t.Helper()
-	t.Setenv("TZ", tz)
-	at := weightGenTime(t)
-	artifact, err := pipeline.Render(context.Background(), pipeline.Options{
-		PackageDir:  weightDir,
-		FixturePath: weightWithingsInput,
-		GeneratedAt: &at,
-		EnvLookup: func(key string) (string, bool) {
-			if key == "TZ" {
-				return tz, true
-			}
-			return "", false
-		},
-	})
+	out := filepath.Join(t.TempDir(), "weight.png")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWeightTimezoneFromEnvironment$")
+	cmd.Env = append(os.Environ(), "TZ="+tz, childOutEnv+"="+out)
+	if log, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("TZ=%s: %v\n%s", tz, err, log)
+	}
+	data, err := os.ReadFile(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return artifact.Bytes
+	return data
 }
 
 func TestWeightValidate(t *testing.T) {
@@ -558,26 +553,12 @@ func TestWeightTimezoneFromEnvironment(t *testing.T) {
 		}
 		return
 	}
-	renderTZ := func(t *testing.T, tz string) []byte {
-		t.Helper()
-		out := filepath.Join(t.TempDir(), "weight.png")
-		cmd := exec.Command(os.Args[0], "-test.run=^TestWeightTimezoneFromEnvironment$")
-		cmd.Env = append(os.Environ(), "TZ="+tz, childOutEnv+"="+out)
-		if log, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("TZ=%s: %v\n%s", tz, err, log)
-		}
-		data, err := os.ReadFile(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
 	golden, err := os.ReadFile(weightGolden)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const other = "America/Los_Angeles"
-	sydney, losAngeles := renderTZ(t, weightTimezone), renderTZ(t, other)
+	sydney, losAngeles := previewWeight(t, weightTimezone), previewWeight(t, other)
 	if !bytes.Equal(sydney, golden) {
 		t.Error("TZ=" + weightTimezone + " does not render the golden image")
 	}
