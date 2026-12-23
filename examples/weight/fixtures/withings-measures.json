@@ -1,0 +1,27 @@
+{
+  "measuregrps": [
+    {
+      "date": 1796169600,
+      "measures": [
+        {"type": 1, "value": 79900, "unit": -3},
+        {"type": 6, "value": 21500, "unit": -3}
+      ]
+    },
+    {
+      "date": 1767225600,
+      "measures": [{"type": 1, "value": 9, "unit": 1}]
+    },
+    {
+      "date": 1796256000,
+      "measures": [{"type": 11, "value": 62, "unit": 0}]
+    },
+    {
+      "date": 1796083200,
+      "measures": [{"type": 1, "value": 8015, "unit": -2}]
+    },
+    {
+      "date": 1796342400,
+      "measures": [{"type": 1, "value": 80, "unit": 0}]
+    }
+  ]
+}
