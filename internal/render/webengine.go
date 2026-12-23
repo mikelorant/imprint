@@ -14,7 +14,6 @@ import (
 	"os"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-webengine/engine"
@@ -55,22 +54,35 @@ type WebEngine struct {
 var _ Renderer = (*WebEngine)(nil)
 
 // localZone guards time.Local, which is the only timezone the engine's Date
-// can read. Every render holds it, so renders in one process run one at a time.
-var localZone sync.Mutex
+// can read. It has one slot, which every render fills for as long as it runs, so
+// renders in one process run one at a time.
+var localZone = make(chan struct{}, 1)
 
-// useLocation makes loc, unless nil, the process's local zone until the
-// returned function is called.
-func useLocation(loc *time.Location) (restore func()) {
-	localZone.Lock()
+// useLocation waits for localZone, then makes loc, unless nil, the process's
+// local zone until the returned function is called. It fails only if ctx is done
+// first.
+//
+// localZone orders renders only. Any other goroutine that reads time.Local, as
+// time.Now and time.Unix do, still races with the swap, as does a render
+// abandoned at its deadline. That is accepted because the CLI renders once.
+// Channel timers call time.Now too, including the engine's 150 ms heap guard,
+// so the race detector can still report a swap that follows a longer render.
+func useLocation(ctx context.Context, loc *time.Location) (restore func(), err error) {
+	select {
+	case localZone <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	unlock := func() { <-localZone }
 	if loc == nil || loc == time.Local {
-		return localZone.Unlock
+		return unlock, nil
 	}
 	previous := time.Local
 	time.Local = loc
 	return func() {
 		time.Local = previous
-		localZone.Unlock()
-	}
+		unlock()
+	}, nil
 }
 
 // Render draws doc with a viewport of doc.Width x doc.Height. The image is
@@ -82,18 +94,25 @@ func useLocation(loc *time.Location) (restore func()) {
 // the engine hides altogether is listed in docs/m0-renderer.md. A render still
 // running at the deadline is abandoned and keeps running until the process
 // exits.
+//
+// Renders in one process take turns. Waiting for a turn ends when ctx is done;
+// doc.Timeout starts only once the turn begins.
 func (w *WebEngine) Render(ctx context.Context, doc compose.Document) (image.Image, error) {
 	if doc.Width <= 0 || doc.Height <= 0 || doc.Timeout <= 0 {
 		return nil, errors.New("render: width, height and timeout must be positive")
 	}
+	// Taken before anything that reads time.Local, which includes os.OpenRoot.
+	restore, err := useLocation(ctx, doc.Location)
+	if err != nil {
+		return nil, &Error{Err: fmt.Errorf("render: %w", err)}
+	}
+	defer restore()
+
 	root, err := os.OpenRoot(doc.Root)
 	if err != nil {
 		return nil, fmt.Errorf("render: open package: %w", err)
 	}
 	defer root.Close()
-
-	restore := useLocation(doc.Location)
-	defer restore()
 
 	pkg := &packageFetcher{root: root}
 	e := engine.New()

@@ -246,6 +246,68 @@ func TestWebEngineLocation(t *testing.T) {
 	}
 }
 
+// The race detector checks that nothing in Render reads time.Local while
+// another render is swapping it.
+func TestWebEngineConcurrentLocations(t *testing.T) {
+	sydney, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writeFiles(t, map[string]string{
+		"index.html": `<script>console.log(new Date(Date.UTC(2026, 0, 1)).getTimezoneOffset());</script>`,
+	})
+	var docs []compose.Document
+	var want []string
+	for i := range 12 {
+		doc := document(t, dir, "index.html")
+		doc.Location = []*time.Location{sydney, time.UTC}[i%2]
+		docs = append(docs, doc)
+		want = append(want, []string{"log: -660", "log: 0"}[i%2])
+	}
+
+	var wg sync.WaitGroup
+	for i, doc := range docs {
+		wg.Go(func() {
+			console := &consoleLog{}
+			if _, err := (&WebEngine{Logger: slog.New(console)}).Render(context.Background(), doc); err != nil {
+				t.Error(err)
+				return
+			}
+			if !slices.Equal(console.lines, want[i:i+1]) {
+				t.Errorf("%v: console = %q, want %q", doc.Location, console.lines, want[i])
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestWebEngineCanceledWhileWaiting(t *testing.T) {
+	doc := document(t, writeFiles(t, map[string]string{"index.html": "<p>text</p>"}), "index.html")
+	// Stands in for another render that is still running.
+	restore, err := useLocation(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := (&WebEngine{}).Render(ctx, doc)
+		done <- err
+	}()
+	cancel()
+
+	select {
+	case err := <-done:
+		var failed *Error
+		if !errors.As(err, &failed) || !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want a *Error wrapping %v", err, context.Canceled)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("Render kept waiting after its context was canceled")
+	}
+}
+
 func TestWebEngineOverflow(t *testing.T) {
 	img, _ := renderPackage(t, writeFiles(t, map[string]string{
 		"index.html": `<body style="margin:0"><div style="height:600px"></div></body>`,
