@@ -16,7 +16,7 @@ import (
 
 const (
 	fastfetchDir     = "../examples/fastfetch"
-	fastfetchFixture = "fixtures/sample.json"
+	fastfetchFixture = "fixtures/sample.txt"
 )
 
 func TestFastfetchValidate(t *testing.T) {
@@ -26,7 +26,11 @@ func TestFastfetchValidate(t *testing.T) {
 }
 
 func TestFastfetchTransform(t *testing.T) {
-	t.Run("sample fixture", func(t *testing.T) {
+	t.Run("sample fixture passes through unchanged", func(t *testing.T) {
+		want, err := os.ReadFile(filepath.Join(fastfetchDir, fastfetchFixture))
+		if err != nil {
+			t.Fatal(err)
+		}
 		got, err := pipeline.Transform(context.Background(), pipeline.Options{
 			PackageDir:  fastfetchDir,
 			FixturePath: fastfetchFixture,
@@ -34,91 +38,33 @@ func TestFastfetchTransform(t *testing.T) {
 		if err != nil {
 			t.Fatalf("transform sample fixture: %v", err)
 		}
-		m, ok := got.(map[string]any)
+		text, ok := got.(string)
 		if !ok {
-			t.Fatalf("transform returned %T, want map[string]any", got)
+			t.Fatalf("transform returned %T, want string", got)
 		}
-		checks := map[string]string{
-			"title":   "demo@workstation-01",
-			"os":      "ExampleOS 15.0 (Horizon)",
-			"host":    "ExampleBox Pro (Model X1)",
-			"kernel":  "ExampleKernel 6.12.0 (arm64)",
-			"uptime":  "3d 14h 22m",
-			"shell":   "zsh 5.9",
-			"cpu":     "Example Silicon E2 (12 cores)",
-			"gpu":     "Example Graphics 16 (16 cores)",
-			"display": "2560x1440 @ 60 Hz",
-			"battery": "84% (Discharging)",
-		}
-		for key, want := range checks {
-			if val, _ := m[key].(string); val != want {
-				t.Errorf("%s = %q, want %q", key, val, want)
-			}
-		}
-		mem, _ := m["memory"].(map[string]any)
-		if mem == nil || mem["label"] != "12.4 / 32.0 GiB (39%)" {
-			t.Errorf("memory = %#v, want label 12.4 / 32.0 GiB (39%%)", mem)
-		}
-		disk, _ := m["disk"].(map[string]any)
-		if disk == nil || disk["label"] != "250.0 / 500.0 GiB (50%)" {
-			t.Errorf("disk = %#v, want label 250.0 / 500.0 GiB (50%%)", disk)
+		if text != string(want) {
+			t.Errorf("transform output differs from fixture:\ngot:\n%s\nwant:\n%s", text, string(want))
 		}
 	})
 
-	t.Run("skips errored modules", func(t *testing.T) {
+	t.Run("invalid utf-8 fails cleanly", func(t *testing.T) {
 		pkg := t.TempDir()
 		if err := os.CopyFS(pkg, os.DirFS(fastfetchDir)); err != nil {
 			t.Fatal(err)
 		}
-		input := `[
-			{"type":"OS","error":"failed to detect OS","result":{"prettyName":"ShouldSkip"}},
-			{"type":"Host","result":{"name":"FallbackBox"}},
-			{"type":"Battery","error":"no battery"},
-			{"type":"Kernel","result":null}
-		]`
-		fixture := filepath.Join(pkg, "fixtures", "errors.json")
-		if err := os.WriteFile(fixture, []byte(input), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := pipeline.Transform(context.Background(), pipeline.Options{
-			PackageDir:  pkg,
-			FixturePath: "fixtures/errors.json",
-		})
-		if err != nil {
-			t.Fatalf("transform with errored modules: %v", err)
-		}
-		m, ok := got.(map[string]any)
-		if !ok {
-			t.Fatalf("transform returned %T, want map[string]any", got)
-		}
-		if m["title"] != "FallbackBox" {
-			t.Errorf("title = %#v, want FallbackBox", m["title"])
-		}
-		for _, skipped := range []string{"os", "battery", "kernel"} {
-			if m[skipped] != nil {
-				t.Errorf("%s = %#v, want nil", skipped, m[skipped])
-			}
-		}
-	})
-
-	t.Run("non-array input fails", func(t *testing.T) {
-		pkg := t.TempDir()
-		if err := os.CopyFS(pkg, os.DirFS(fastfetchDir)); err != nil {
-			t.Fatal(err)
-		}
-		fixture := filepath.Join(pkg, "fixtures", "bad.json")
-		if err := os.WriteFile(fixture, []byte(`{"type":"OS"}`), 0o644); err != nil {
+		fixture := filepath.Join(pkg, "fixtures", "invalid.txt")
+		if err := os.WriteFile(fixture, []byte{0xff, 0xfe, 0x00, 'a'}, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		_, err := pipeline.Transform(context.Background(), pipeline.Options{
 			PackageDir:  pkg,
-			FixturePath: "fixtures/bad.json",
+			FixturePath: "fixtures/invalid.txt",
 		})
 		if err == nil {
-			t.Fatal("transform succeeded on object input, want error")
+			t.Fatal("transform succeeded on invalid UTF-8, want error")
 		}
-		if !strings.Contains(err.Error(), "array") {
-			t.Errorf("error = %q, want mention of array", err.Error())
+		if !strings.Contains(err.Error(), "UTF-8") {
+			t.Errorf("error = %q, want mention of UTF-8", err.Error())
 		}
 	})
 }
@@ -171,13 +117,13 @@ func TestFastfetchExecWithStub(t *testing.T) {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()
-	samplePath := filepath.Join(binDir, "sample.json")
+	samplePath := filepath.Join(binDir, "sample.txt")
 	if err := os.WriteFile(samplePath, sample, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stubPath := filepath.Join(binDir, "fastfetch")
 	script := "#!/bin/sh\n" +
-		"if [ \"$1\" != \"--format\" ] || [ \"$2\" != \"json\" ]; then\n" +
+		"if [ \"$1\" != \"--pipe\" ]; then\n" +
 		"  echo \"unexpected args: $*\" >&2\n" +
 		"  exit 2\n" +
 		"fi\n" +
