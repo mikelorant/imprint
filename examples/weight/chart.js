@@ -7,6 +7,14 @@
   var VALUE_LIMIT = 1000;
   var LEFT = 64, RIGHT = 768, TOP = 64, BOTTOM = 426;
   var PLOT_WIDTH = RIGHT - LEFT, PLOT_HEIGHT = BOTTOM - TOP;
+  var CANVAS_WIDTH = 800;
+  // Labels of neighbouring months collide only when they share more than the
+  // side bearings, the blank pixel on each side of the outermost glyphs.
+  var LABEL_SLACK = 2;
+  // Rows of a body line box that digits can ink: [top, bottom) below its top.
+  var DIGIT_TOP = 3, DIGIT_BOTTOM = 16;
+  // How far an endpoint label may move from beside its point.
+  var LABEL_REACH = 48;
   // Distance from the top of a line box to its baseline, as laid out, and from
   // the y the legacy renderer was given to its baseline.
   var BASELINE = { title: 23, body: 15, small: 9 };
@@ -50,15 +58,18 @@
     return advances[key];
   }
 
+  function textWidth(style, content) {
+    return Array.from(String(content)).reduce(function (sum, c) { return sum + advance(style, c); }, 0);
+  }
+
   // text places content where the legacy renderer's drawTTF(x, y) did, one
   // character per box. Unlike drawTTF, which kerns, the port omits kerning on
   // purpose. align is the fraction of the text's
   // width that lies left of x: 0, 0.5 or 1.
   function text(style, x, y, content, align) {
-    var characters = Array.from(String(content));
-    var width = characters.reduce(function (sum, c) { return sum + advance(style, c); }, 0);
+    var width = textWidth(style, content);
     x -= align === 1 ? width : align ? Math.floor(width / 2) : 0;
-    characters.forEach(function (c) {
+    Array.from(String(content)).forEach(function (c) {
       if (c !== " ") label(style, c, x, y + LEGACY_ASCENT[style] - BASELINE[style]);
       x += advance(style, c);
     });
@@ -104,24 +115,73 @@
     }).sort(function (a, b) { return a.at - b.at; });
   }
 
-  // line marks the pixels of a Bresenham line, merging horizontal runs.
-  function line(x0, y0, x1, y1) {
+  // Black boxes drawn so far, which endpoint labels must stay clear of.
+  var inked = [];
+  function ink(x, y, width, height) {
+    box("ink", x, y, width, height);
+    inked.push({ x: x, y: y, width: width, height: height });
+  }
+
+  // line marks the pixels of a Bresenham line in columns[x][y].
+  function line(columns, x0, y0, x1, y1) {
     var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
     var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-    var err = dx - dy, runStart = x0;
+    var err = dx - dy;
     for (;;) {
-      var done = x0 === x1 && y0 === y1;
-      var e = 2 * err, nextX = x0, nextY = y0;
-      if (!done && e > -dy) { err -= dy; nextX += sx; }
-      if (!done && e < dx) { err += dx; nextY += sy; }
-      if (done || nextY !== y0) {
-        box("ink", Math.min(runStart, x0), y0, Math.abs(x0 - runStart) + 1, 1);
-        if (done) return;
-        runStart = nextX;
-      }
-      x0 = nextX;
-      y0 = nextY;
+      (columns[x0] || (columns[x0] = []))[y0] = true;
+      if (x0 === x1 && y0 === y1) return;
+      var e = 2 * err;
+      if (e > -dy) { err -= dy; x0 += sx; }
+      if (e < dx) { err += dx; y0 += sy; }
     }
+  }
+
+  // drawColumns draws the marked pixels as one box per vertical run. A box per
+  // line segment would exhaust the engine's script heap on years of readings.
+  function drawColumns(columns) {
+    columns.forEach(function (rows, x) {
+      var start;
+      rows.forEach(function (_, y) {
+        if (start === undefined) start = y;
+        if (!rows[y + 1]) {
+          ink(x, start, 1, y - start + 1);
+          start = undefined;
+        }
+      });
+    });
+  }
+
+  // placeMonthLabels sets x on each label to draw, leaving it unset to hide it.
+  // A label stays centred under its band (but on the canvas) unless it would
+  // collide with that of a wider band. Then the first and last may move outward,
+  // as far as still reaches under the middle of their band. Where labels between
+  // two have been left out, those two keep a space apart, or they would read as
+  // one word.
+  function placeMonthLabels(labels) {
+    var space = advance("body", " ");
+    var placed = [];
+    labels.slice().sort(function (a, b) {
+      return b.bandWidth - a.bandWidth || b.center - a.center;
+    }).forEach(function (label) {
+      var width = label.width;
+      var x = Math.max(0, Math.min(CANVAS_WIDTH - width, label.center - Math.floor(width / 2)));
+      var index = labels.indexOf(label);
+      var collides = placed.some(function (other) {
+        var shared = Math.min(x + width, other.x + other.width) - Math.max(x, other.x);
+        return shared > (Math.abs(index - labels.indexOf(other)) === 1 ? LABEL_SLACK : -space);
+      });
+      if (collides && label === labels[0]) {
+        x = Math.min.apply(null, placed.map(function (other) { return other.x; })) - space - width;
+        collides = x < Math.max(0, label.center - width);
+      } else if (collides && label === labels[labels.length - 1]) {
+        x = Math.max.apply(null, placed.map(function (other) { return other.x + other.width; })) + space;
+        collides = x > Math.min(CANVAS_WIDTH - width, label.center);
+      }
+      if (!collides) {
+        label.x = x;
+        placed.push(label);
+      }
+    });
   }
 
   function drawMonthBands(points, xAt) {
@@ -129,7 +189,7 @@
       return i === 0 || p.at.getMonth() !== points[i - 1].at.getMonth() ||
         p.at.getFullYear() !== points[i - 1].at.getFullYear();
     });
-    starts.forEach(function (p, i) {
+    var labels = starts.map(function (p, i) {
       var from = xAt(p.at);
       var to = i + 1 < starts.length ? xAt(starts[i + 1].at) : RIGHT;
       var month = p.at.getMonth();
@@ -140,8 +200,41 @@
         band.style.backgroundPosition = -(from % 4) + "px " + -(TOP % 4) + "px";
       }
       box("boundary", from, TOP, 1, PLOT_HEIGHT);
-      text("body", Math.floor((from + to) / 2), BOTTOM + 10, MONTH_NAMES[month], 0.5);
+      var name = MONTH_NAMES[month];
+      return { name: name, width: textWidth("body", name), bandWidth: to - from,
+        center: Math.floor((from + to) / 2) };
     });
+    placeMonthLabels(labels);
+    labels.forEach(function (label) {
+      if ("x" in label) text("body", label.x, BOTTOM + 10, label.name, 0);
+    });
+  }
+
+  // clearOfInk reports whether digits in a line box at (x, top) would be at least
+  // margin pixels away from every inked box.
+  function clearOfInk(x, top, width, margin) {
+    return !inked.some(function (b) {
+      return b.x < x + width + margin && b.x + b.width > x - margin &&
+        b.y < top + DIGIT_BOTTOM + margin && b.y + b.height > top + DIGIT_TOP - margin;
+    });
+  }
+
+  // endpointLabel writes value above its point, at height y. If that would cross
+  // the series or a gridline, it takes the nearest clear place in the plot below
+  // or above instead, and is left out if there is none within LABEL_REACH.
+  function endpointLabel(x, y, value) {
+    var content = formatTenths(value);
+    var width = textWidth("body", content);
+    x = Math.min(x, RIGHT - 1 - width);
+    var top = y - 18;
+    if (!clearOfInk(x, top, width, 0)) {
+      var candidates = [];
+      for (var d = 0; d <= LABEL_REACH; d++) candidates.push(y + d, y - 19 - d);
+      top = candidates.find(function (t) {
+        return t + DIGIT_TOP > TOP && t + DIGIT_BOTTOM <= BOTTOM && clearOfInk(x, t, width, 1);
+      });
+    }
+    if (top !== undefined) text("body", x, top, content, 0);
   }
 
   function monthAndYear(date) {
@@ -193,25 +286,23 @@
 
     drawMonthBands(points, xAt);
 
-    box("ink", LEFT, BOTTOM, PLOT_WIDTH, 1);
-    box("ink", LEFT, TOP, 1, PLOT_HEIGHT);
-    box("ink", RIGHT, TOP, 1, PLOT_HEIGHT);
+    ink(LEFT, BOTTOM, PLOT_WIDTH, 1);
+    ink(LEFT, TOP, 1, PLOT_HEIGHT);
+    ink(RIGHT, TOP, 1, PLOT_HEIGHT);
     for (var value = min; value <= max; value += GRID_STEP) {
-      box("ink", LEFT, yAt(value), PLOT_WIDTH, 1);
+      ink(LEFT, yAt(value), PLOT_WIDTH, 1);
       text("body", 30, yAt(value) - 9, value.toFixed(0), 0);
     }
 
+    var columns = [];
     points.forEach(function (p, i) {
-      var x = xAt(p.at), y = yAt(p.value);
-      if (i === 0) {
-        box("ink", x, y, 1, 1);
-      } else {
-        line(xAt(points[i - 1].at), yAt(points[i - 1].value), x, y);
-      }
+      var from = points[i && i - 1];
+      line(columns, xAt(from.at), yAt(from.value), xAt(p.at), yAt(p.value));
     });
+    drawColumns(columns);
 
-    text("body", LEFT + 8, yAt(first.value) - 18, formatTenths(first.value), 0);
-    text("body", RIGHT - 42, yAt(last.value) - 18, formatTenths(last.value), 0);
+    endpointLabel(LEFT + 8, yAt(first.value), first.value);
+    endpointLabel(RIGHT - 42, yAt(last.value), last.value);
   }
 
   draw();

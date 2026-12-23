@@ -343,6 +343,24 @@ func TestWeightShowsAllRecordedHistory(t *testing.T) {
 	}
 }
 
+// Ten years of daily readings must fit in the engine's script heap.
+func TestWeightTenYearsOfDailyReadings(t *testing.T) {
+	var readings []string
+	end := time.Date(2026, time.December, 20, 0, 0, 0, 0, time.UTC)
+	for days := 3650; days >= 0; days-- {
+		readings = append(readings, readingAt(end.AddDate(0, 0, -days), float64(80+days%7)))
+	}
+	res := renderReadings(t, readings...)
+	if len(res.Log) != 0 {
+		t.Fatalf("script log: %q", res.Log)
+	}
+	// A weekly swing of 6 kg between so many readings fills 80 to 86 kg (on a
+	// 80 to 90 scale) across the whole plot.
+	for _, x := range []int{65, 400, 767} {
+		wantPixel(t, res.Image, x, 300, black)
+	}
+}
+
 // A narrowed window opens on the first day of the latest reading's month, less
 // the months set. Here that is midnight on 1 April in the render timezone,
 // which is still 31 March in UTC.
@@ -432,6 +450,168 @@ func TestWeightTimezoneFromEnvironment(t *testing.T) {
 	}
 	if !bytes.Equal(render(t, other, weightTimezone), golden) {
 		t.Error("-timezone did not override TZ")
+	}
+}
+
+// monthly returns a reading on the first of each month from from to to.
+func monthly(from, to time.Time) []string {
+	var readings []string
+	for at := from; !at.After(to); at = at.AddDate(0, 1, 0) {
+		readings = append(readings, readingAt(at, 80))
+	}
+	return readings
+}
+
+func noonUTC(year int, month time.Month, day int) time.Time {
+	return time.Date(year, month, day, 12, 0, 0, 0, time.UTC)
+}
+
+// monthLabels returns the horizontal extent of each run of ink in the month
+// label row. A gap of three columns or more ends a run: letters are closer.
+func monthLabels(t *testing.T, res renderResult) []image.Rectangle {
+	t.Helper()
+	if len(res.Log) != 0 {
+		t.Fatalf("script log: %q", res.Log)
+	}
+	var runs []image.Rectangle
+	for x := range 800 {
+		column := image.Rect(x, 436, x+1, 456)
+		inked := false
+		for y := column.Min.Y; y < column.Max.Y; y++ {
+			inked = inked || res.Image.RGBAAt(x, y) != white
+		}
+		switch {
+		case !inked:
+		case len(runs) > 0 && x-runs[len(runs)-1].Max.X < 3:
+			runs[len(runs)-1].Max.X = x + 1
+		default:
+			runs = append(runs, column)
+		}
+	}
+	return runs
+}
+
+func TestWeightThinnedMonthLabelsKeepApart(t *testing.T) {
+	// Ten years leave under 6px a month, so most labels are hidden. Those left
+	// must not run together: each run of ink is then one name.
+	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2016, time.December, 1), noonUTC(2026, time.December, 1))...))
+	if len(runs) < 6 {
+		t.Errorf("%d month labels %v, want at least 6", len(runs), runs)
+	}
+	for _, r := range runs {
+		if r.Dx() > widestMonthLabel+2 || r.Max.X > 800 {
+			t.Errorf("labels run together or leave the canvas at %v", r)
+		}
+	}
+}
+
+// The widest month name, September, is 76px.
+const widestMonthLabel = 76
+
+func TestWeightManyMonthLabelsDoNotOverlap(t *testing.T) {
+	// 25 months, about 29px each.
+	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2024, time.December, 1), noonUTC(2026, time.December, 1))...))
+	if len(runs) < 6 {
+		t.Errorf("%d month labels %v, want at least 6", len(runs), runs)
+	}
+	for _, r := range runs {
+		if r.Dx() > widestMonthLabel+2 || r.Max.X > 800 {
+			t.Errorf("labels overlap or leave the canvas at %v", r)
+		}
+	}
+}
+
+func TestWeightShortFirstMonthLabelMovesLeft(t *testing.T) {
+	readings := append([]string{readingAt(noonUTC(2025, time.September, 30), 80)},
+		monthly(noonUTC(2025, time.October, 1), noonUTC(2026, time.May, 1))...)
+	readings = append(readings, readingAt(noonUTC(2026, time.May, 31), 80))
+	runs := monthLabels(t, renderReadings(t, readings...))
+	if len(runs) != 9 {
+		t.Fatalf("%d month labels %v, want September to May", len(runs), runs)
+	}
+	// Centred on its one day band, September would cover x=27 to 103.
+	if runs[0].Min.X > 8 || runs[0].Max.X > 82 || runs[0].Dx() > widestMonthLabel+2 {
+		t.Errorf("September is at %v, want it left of its usual place", runs[0])
+	}
+}
+
+func TestWeightShortLastMonthLabelMovesRight(t *testing.T) {
+	// 16 months of about 47px, then May on the right axis, against April.
+	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2025, time.January, 1), noonUTC(2026, time.May, 1))...))
+	if len(runs) < 2 {
+		t.Fatalf("month labels: %v", runs)
+	}
+	// Centred on the axis, May would start at x=752.
+	if last := runs[len(runs)-1]; last.Min.X < 763 || last.Max.X > 800 || last.Dx() > 35 {
+		t.Errorf("May is at %v of %v, want it right of its usual place", last, runs)
+	}
+}
+
+func TestWeightShortLastMonthLabelWithoutRoomIsHidden(t *testing.T) {
+	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2026, time.January, 1), noonUTC(2026, time.September, 1))...))
+	if len(runs) != 8 {
+		t.Fatalf("%d month labels %v, want January to August", len(runs), runs)
+	}
+	if last := runs[len(runs)-1]; last.Max.X > 768 {
+		t.Errorf("August reaches %v", last)
+	}
+}
+
+func TestWeightLastMonthLabelStaysOnCanvas(t *testing.T) {
+	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2026, time.August, 1), noonUTC(2026, time.September, 1))...))
+	if len(runs) != 2 {
+		t.Fatalf("month labels: %v, want August and September", runs)
+	}
+	// Centred on the axis, September would be cut off at x=800.
+	if r := runs[1]; r.Min.X < 724 || r.Max.X > 800 || r.Dx() < widestMonthLabel-4 {
+		t.Errorf("September is at %v, want all of it", r)
+	}
+}
+
+func TestWeightNearbyEndpointValuesKeepTheirLabels(t *testing.T) {
+	// 81.0 and 81.1 are both on the 80 to 85 range, at y=354 and y=347. The
+	// labels are at opposite ends, so neither has to move.
+	res := renderReadings(t, reading(1, 81), reading(20, 81.1))
+	wantEndpointLabels(t, res.Image, 354, 347)
+}
+
+func TestWeightLastLabelMovesOffTheSeries(t *testing.T) {
+	// The series falls through the place above the last point, at y=282.
+	res := renderReadings(t, reading(1, 81), reading(20, 79))
+	if n := blackPixels(res.Image, image.Rect(726, 284, 760, 300)); n < 10 {
+		t.Errorf("%d black pixels below the last point, want the label there", n)
+	}
+}
+
+func TestWeightLabelsMoveOffGridlines(t *testing.T) {
+	// 79.75 is at y=255, so above it the 80 gridline would cross the labels.
+	res := renderReadings(t, reading(1, 79.75), reading(8, 79.75), reading(10, 84),
+		reading(12, 79.75), reading(20, 79.75))
+	for _, x := range []int{72, 726} {
+		if n := blackPixels(res.Image, image.Rect(x, 258, x+32, 272)); n < 10 {
+			t.Errorf("%d black pixels below the point at x=%d, want the label there", n, x)
+		}
+		if n := blackPixels(res.Image, image.Rect(x, 238, x+32, 245)); n != 0 {
+			t.Errorf("%d black pixels above the gridline at x=%d, want none", n, x)
+		}
+	}
+}
+
+func TestWeightLabelWithoutRoomIsHidden(t *testing.T) {
+	// The series swings over the whole range every few pixels under the first
+	// label. The two first values are drawn at the same height but read "80.0"
+	// and "80.1", so their plots differ only if the label is drawn.
+	plot := func(first float64) []byte {
+		readings := []string{reading(1, first)}
+		for hour := 1; hour <= 60; hour++ {
+			at := time.Date(2026, time.December, 1, hour, 0, 0, 0, time.UTC)
+			readings = append(readings, readingAt(at, float64(75+10*(hour%2))))
+		}
+		res := renderReadings(t, append(readings, reading(20, 80))...)
+		return res.Image.Pix[res.Image.PixOffset(0, 65):res.Image.PixOffset(0, 425)]
+	}
+	if !bytes.Equal(plot(80.048), plot(80.052)) {
+		t.Error("the first label was drawn across the series")
 	}
 }
 
