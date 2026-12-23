@@ -49,5 +49,6 @@ encode:
 
 destination:
   type: http
-  url: https://trmnl.com/api/plugin_settings/bebd7bf2-26b7-4d47-a25e-49f81016261b/image
+  # Set TRMNL_WEBHOOK_URL to your TRMNL plugin webhook URL.
+  url: "${TRMNL_WEBHOOK_URL}"
   timeout: 15s
