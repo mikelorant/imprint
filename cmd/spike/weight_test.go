@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"image"
@@ -562,9 +563,155 @@ func TestWeightLastMonthLabelStaysOnCanvas(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("month labels: %v, want August and September", runs)
 	}
-	// Centred on the axis, September would be cut off at x=800.
-	if r := runs[1]; r.Min.X < 724 || r.Max.X > 800 || r.Dx() < widestMonthLabel-4 {
-		t.Errorf("September is at %v, want all of it", r)
+	// Centred on the axis, September would be cut off at x=800, and moving it
+	// left would take it out of its band.
+	if r := runs[1]; r.Min.X < 750 || r.Max.X > 800 || r.Dx() > 30 {
+		t.Errorf("September is at %v, want it shortened", r)
+	}
+}
+
+// labelProbe logs the left edge of each month boundary, then the left edge,
+// width and character of each box in the month label row.
+const labelProbe = `<script>
+  var boundaries = [], letters = [];
+  document.querySelectorAll("#chart div").forEach(function (el) {
+    var left = parseInt(el.style.left, 10);
+    if (el.className === "boundary") boundaries.push(left);
+    if (el.style.top === "436px") {
+      letters.push({ left: left, width: Math.round(el.getBoundingClientRect().width), c: el.textContent });
+    }
+  });
+  console.log(JSON.stringify({ boundaries: boundaries, letters: letters }));
+</script>`
+
+type monthLabel struct {
+	name string
+	mid  float64
+}
+
+// probeMonthLabels renders the readings and returns the left edge of each month
+// band and the month labels as drawn.
+func probeMonthLabels(t *testing.T, readings []string) ([]int, []monthLabel) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(weightDir)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "index.html")
+	html, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probed := bytes.Replace(html, []byte("</body>"), []byte(labelProbe+"</body>"), 1)
+	if err := os.WriteFile(path, probed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := renderWeightPackage(t, dir, writeReadings(t, readings...))
+	if len(res.Log) != 1 {
+		t.Fatalf("script log: %q", res.Log)
+	}
+	var probe struct {
+		Boundaries []int
+		Letters    []struct {
+			Left, Width int
+			C           string
+		}
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(res.Log[0], "log: ")), &probe); err != nil {
+		t.Fatalf("probe log %q: %v", res.Log[0], err)
+	}
+	var labels []monthLabel
+	var name string
+	start, end := 0, 0
+	for _, letter := range probe.Letters {
+		// The letters of a name abut; names are at least a word space apart.
+		if name != "" && letter.Left != end {
+			labels = append(labels, monthLabel{name, float64(start+end) / 2})
+			name = ""
+		}
+		if name == "" {
+			start = letter.Left
+		}
+		name += letter.C
+		end = letter.Left + letter.Width
+	}
+	if name != "" {
+		labels = append(labels, monthLabel{name, float64(start+end) / 2})
+	}
+	return probe.Boundaries, labels
+}
+
+func TestWeightMonthLabelsSitUnderTheirBands(t *testing.T) {
+	sydney, err := time.LoadLocation(weightTimezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := noonUTC(2026, time.December, 20)
+	for name, c := range map[string]struct {
+		from         time.Time
+		months, days int // between readings
+	}{
+		"daily for 15 months":   {from: last.AddDate(0, -15, 0), days: 1},
+		"daily for 25 months":   {from: last.AddDate(0, -25, 0), days: 1},
+		"daily for 46 months":   {from: last.AddDate(0, -46, 0), days: 1},
+		"monthly for 25 months": {from: noonUTC(2024, time.December, 1), months: 1},
+		"monthly for 3 years":   {from: noonUTC(2023, time.December, 1), months: 1},
+		"monthly for 10 years":  {from: noonUTC(2016, time.December, 1), months: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var readings []string
+			var months []time.Month // of each band
+			var previous string
+			for at := c.from; !at.After(last); at = at.AddDate(0, c.months, c.days) {
+				readings = append(readings, readingAt(at, 80))
+				if month := at.In(sydney).Format("2006-01"); month != previous {
+					months = append(months, at.In(sydney).Month())
+					previous = month
+				}
+			}
+			bands, labels := probeMonthLabels(t, readings)
+			if len(bands) != len(months) {
+				t.Fatalf("%d month bands, want %d", len(bands), len(months))
+			}
+			if len(labels) < 6 {
+				t.Errorf("%d month labels %v, want at least 6", len(labels), labels)
+			}
+			for _, label := range labels {
+				under := false
+				for i, month := range months {
+					if label.name != month.String() && label.name != month.String()[:3] {
+						continue
+					}
+					// Only the first and last labels may move off their bands,
+					// and only outwards.
+					under = under || (i == 0 || label.mid >= float64(bands[i])) &&
+						(i == len(months)-1 || label.mid < float64(bands[i+1]))
+				}
+				if !under {
+					t.Errorf("%s, centred at x=%g, is not under its band; bands start at %v", label.name, label.mid, bands)
+				}
+			}
+		})
+	}
+}
+
+// May and June are clear where they are, though July is not: nudging it
+// must not push them along.
+func TestWeightClearMonthLabelsStayPut(t *testing.T) {
+	last := noonUTC(2026, time.December, 20)
+	var readings []string
+	for at := last.AddDate(0, -17, 0); !at.After(last.AddDate(0, 0, 22)); at = at.AddDate(0, 0, 1) {
+		readings = append(readings, readingAt(at, 80))
+	}
+	bands, labels := probeMonthLabels(t, readings)
+	// Bands run from July 2025, so May 2026 is the eleventh.
+	for i, name := range []string{"May", "June"} {
+		centre := float64((bands[10+i] + bands[11+i]) / 2)
+		if !slices.ContainsFunc(labels, func(l monthLabel) bool {
+			return l.name == name && l.mid >= centre && l.mid <= centre+1
+		}) {
+			t.Errorf("no %s at its usual place x=%g in %v", name, centre, labels)
+		}
 	}
 }
 

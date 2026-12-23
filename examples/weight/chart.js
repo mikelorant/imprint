@@ -134,14 +134,15 @@
 
   // placeLabel is how every label reaches the chart. It writes the first of the
   // candidates {x, y, content} that lies within bounds (if given), is apart from
-  // every label placed before (a word space, or LINE_GAP rows) and is clear of the series and axes.
+  // every label placed before (a word space, or LINE_GAP rows) and is clear of
+  // the series and axes, and returns whether there was one.
   // The first candidate, the usual place, may touch ink; others keep 1px off.
   // Callers therefore place labels most important first, and list candidates
   // best first: the usual place, nudged ones, then the same for shorter wording.
   // A label with no free candidate is left out.
   function placeLabel(style, bounds, candidates) {
     var space = advance(style, " ");
-    candidates.some(function (c, i) {
+    return candidates.some(function (c, i) {
       var area = inkBox(style, c.x, c.y, c.content);
       var margin = i ? 1 : 0;
       if (bounds && (area.left < bounds.left || area.right > bounds.right ||
@@ -205,30 +206,51 @@
         band.style.backgroundPosition = -(from % 4) + "px " + -(TOP % 4) + "px";
       }
       box("boundary", from, TOP, 1, PLOT_HEIGHT);
-      return { name: MONTH_NAMES[month], width: to - from, center: Math.floor((from + to) / 2) };
+      return { name: MONTH_NAMES[month], from: from, to: to, center: Math.floor((from + to) / 2) };
     });
   }
 
   // nudged lists (x, y), then places ever further right and left of it, up to
-  // reach pixels away.
-  function nudged(x, y, content, reach) {
+  // the reach on each side.
+  function nudged(x, y, content, reachLeft, reachRight) {
     var candidates = [{ x: x, y: y, content: content }];
-    for (var d = 1; d <= reach; d++) {
-      candidates.push({ x: x + d, y: y, content: content }, { x: x - d, y: y, content: content });
+    for (var d = 1; d <= Math.max(reachLeft, reachRight); d++) {
+      if (d <= reachRight) candidates.push({ x: x + d, y: y, content: content });
+      if (d <= reachLeft) candidates.push({ x: x - d, y: y, content: content });
     }
     return candidates;
   }
 
-  // labelMonths centres each name under its band, wider bands first. A name may
-  // move until only its end is under the middle of its band, then is shortened.
+  // labelMonths centres each name under its band. Names whose usual places are
+  // apart from each other are written first, so a neighbour cannot be nudged
+  // into one; the rest follow, wider bands first. A name may move only while
+  // its centre stays in its band, then is shortened. The first and last names
+  // may also move outwards, until only their end is under the middle of their
+  // band.
   function labelMonths(bands) {
-    bands.slice().sort(function (a, b) {
-      return b.width - a.width || b.center - a.center;
-    }).forEach(function (band) {
-      placeLabel("body", BELOW_PLOT, [band.name, band.name.slice(0, 3)].reduce(function (all, name) {
+    var labels = bands.map(function (band, i) {
+      var candidates = [band.name, band.name.slice(0, 3)].reduce(function (all, name) {
         var half = Math.floor(textWidth("body", name) / 2);
-        return all.concat(nudged(band.center - half, BOTTOM + 10, name, half));
-      }, []));
+        var left = i === 0 ? half : Math.min(half, band.center - band.from);
+        var right = i === bands.length - 1 ? half : Math.min(half, band.to - 1 - band.center);
+        return all.concat(nudged(band.center - half, BOTTOM + 10, name, left, right));
+      }, []);
+      return { band: band, candidates: candidates };
+    }).sort(function (a, b) {
+      return (b.band.to - b.band.from) - (a.band.to - a.band.from) || b.band.center - a.band.center;
+    });
+    var space = advance("body", " ");
+    var usual = labels.map(function (label) {
+      var c = label.candidates[0];
+      return inkBox("body", c.x, c.y, c.content);
+    });
+    labels.filter(function (label, i) {
+      var contested = usual.some(function (other, j) {
+        return j !== i && overlaps(usual[i], other, space, LINE_GAP);
+      });
+      return contested || !placeLabel("body", BELOW_PLOT, label.candidates.slice(0, 1));
+    }).forEach(function (label) {
+      placeLabel("body", BELOW_PLOT, label.candidates);
     });
   }
 
