@@ -389,7 +389,7 @@ func TestWeightRejectsBadHistoryWindow(t *testing.T) {
 	data := writeReadings(t, reading(1, 81), reading(20, 79))
 	for _, months := range []string{"", "0", "-1", "1.5", "all"} {
 		t.Run(months, func(t *testing.T) {
-			got := renderFailing(t, narrowedPackage(t, months), data)
+			got := weightDiagnostics(t, narrowedPackage(t, months), data)
 			if !strings.Contains(got, "data-history-months must be") {
 				t.Errorf("diagnostics do not reject %q: %q", months, got)
 			}
@@ -738,9 +738,9 @@ func TestWeightRepeatedTimestamps(t *testing.T) {
 	}
 }
 
-// renderFailing renders a weight package whose script is expected to throw, and
+// weightDiagnostics renders a weight package whose script is expected to throw, and
 // returns the diagnostics, including any error of the render itself.
-func renderFailing(t *testing.T, dir, dataPath string) string {
+func weightDiagnostics(t *testing.T, dir, dataPath string) string {
 	t.Helper()
 	res, err := render(context.Background(), renderOptions{
 		Dir: dir, HTML: "index.html", Width: 800, Height: 480,
@@ -752,7 +752,7 @@ func renderFailing(t *testing.T, dir, dataPath string) string {
 func TestWeightTooFewReadingsThrows(t *testing.T) {
 	for name, readings := range map[string][]string{"none": nil, "one": {reading(1, 80)}} {
 		t.Run(name, func(t *testing.T) {
-			got := renderFailing(t, weightDir, writeReadings(t, readings...))
+			got := weightDiagnostics(t, weightDir, writeReadings(t, readings...))
 			want := fmt.Sprintf("Error: chart: need at least two readings, have %d", len(readings))
 			if !strings.Contains(got, want) || strings.Contains(got, "error: chart") {
 				t.Errorf("diagnostics %q, want an uncaught %q", got, want)
