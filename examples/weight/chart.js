@@ -7,12 +7,12 @@
   var VALUE_LIMIT = 1000;
   var LEFT = 64, RIGHT = 768, TOP = 64, BOTTOM = 426;
   var PLOT_WIDTH = RIGHT - LEFT, PLOT_HEIGHT = BOTTOM - TOP;
-  var CANVAS_WIDTH = 800;
-  // Labels of neighbouring months collide only when they share more than the
-  // side bearings, the blank pixel on each side of the outermost glyphs.
-  var LABEL_SLACK = 2;
-  // Rows of a body line box that digits can ink: [top, bottom) below its top.
-  var DIGIT_TOP = 3, DIGIT_BOTTOM = 16;
+  var CANVAS_WIDTH = 800, CANVAS_HEIGHT = 480;
+  // Rows of a line box that text can ink start this far below its top, and end
+  // at the baseline, or this much lower with a descender.
+  var INK_TOP = 3, DESCENT = 4;
+  // Labels one above another stay this far apart.
+  var LINE_GAP = 2;
   // How far an endpoint label may move from beside its point.
   var LABEL_REACH = 48;
   // Distance from the top of a line box to its baseline, as laid out, and from
@@ -64,11 +64,8 @@
 
   // text places content where the legacy renderer's drawTTF(x, y) did, one
   // character per box. Unlike drawTTF, which kerns, the port omits kerning on
-  // purpose. align is the fraction of the text's
-  // width that lies left of x: 0, 0.5 or 1.
-  function text(style, x, y, content, align) {
-    var width = textWidth(style, content);
-    x -= align === 1 ? width : align ? Math.floor(width / 2) : 0;
+  // purpose.
+  function text(style, x, y, content) {
     Array.from(String(content)).forEach(function (c) {
       if (c !== " ") label(style, c, x, y + LEGACY_ASCENT[style] - BASELINE[style]);
       x += advance(style, c);
@@ -115,12 +112,51 @@
     }).sort(function (a, b) { return a.at - b.at; });
   }
 
-  // Black boxes drawn so far, which endpoint labels must stay clear of.
-  var inked = [];
+  // Black boxes drawn so far, and the pixels taken by the labels placed so far.
+  var inked = [], labelled = [];
   function ink(x, y, width, height) {
     box("ink", x, y, width, height);
-    inked.push({ x: x, y: y, width: width, height: height });
+    inked.push({ left: x, right: x + width, top: y, bottom: y + height });
   }
+
+  // inkBox is what content can ink when text() writes it at (x, y).
+  function inkBox(style, x, y, content) {
+    var top = y + LEGACY_ASCENT[style] - BASELINE[style];
+    var descent = /[gjpqy]/.test(content) ? DESCENT : 0;
+    return { left: x, right: x + textWidth(style, content),
+      top: top + INK_TOP, bottom: top + BASELINE[style] + 1 + descent };
+  }
+
+  function overlaps(a, b, gapX, gapY) {
+    return a.left < b.right + gapX && a.right > b.left - gapX &&
+      a.top < b.bottom + gapY && a.bottom > b.top - gapY;
+  }
+
+  // placeLabel is how every label reaches the chart. It writes the first of the
+  // candidates {x, y, content} that lies within bounds (if given), is apart from
+  // every label placed before (a word space, or LINE_GAP rows) and is clear of the series and axes.
+  // The first candidate, the usual place, may touch ink; others keep 1px off.
+  // Callers therefore place labels most important first, and list candidates
+  // best first: the usual place, nudged ones, then the same for shorter wording.
+  // A label with no free candidate is left out.
+  function placeLabel(style, bounds, candidates) {
+    var space = advance(style, " ");
+    candidates.some(function (c, i) {
+      var area = inkBox(style, c.x, c.y, c.content);
+      var margin = i ? 1 : 0;
+      if (bounds && (area.left < bounds.left || area.right > bounds.right ||
+          area.top < bounds.top || area.bottom > bounds.bottom)) return false;
+      if (labelled.some(function (other) { return overlaps(area, other, space, LINE_GAP); })) return false;
+      if (inked.some(function (other) { return overlaps(area, other, margin, margin); })) return false;
+      labelled.push(area);
+      text(style, c.x, c.y, c.content);
+      return true;
+    });
+  }
+
+  var CANVAS = { left: 0, right: CANVAS_WIDTH, top: 0, bottom: CANVAS_HEIGHT };
+  var PLOT = { left: LEFT + 1, right: RIGHT, top: TOP + 1, bottom: BOTTOM };
+  var BELOW_PLOT = { left: 0, right: CANVAS_WIDTH, top: BOTTOM + 1, bottom: CANVAS_HEIGHT };
 
   // line marks the pixels of a Bresenham line in columns[x][y].
   function line(columns, x0, y0, x1, y1) {
@@ -151,45 +187,14 @@
     });
   }
 
-  // placeMonthLabels sets x on each label to draw, leaving it unset to hide it.
-  // A label stays centred under its band (but on the canvas) unless it would
-  // collide with that of a wider band. Then the first and last may move outward,
-  // as far as still reaches under the middle of their band. Where labels between
-  // two have been left out, those two keep a space apart, or they would read as
-  // one word.
-  function placeMonthLabels(labels) {
-    var space = advance("body", " ");
-    var placed = [];
-    labels.slice().sort(function (a, b) {
-      return b.bandWidth - a.bandWidth || b.center - a.center;
-    }).forEach(function (label) {
-      var width = label.width;
-      var x = Math.max(0, Math.min(CANVAS_WIDTH - width, label.center - Math.floor(width / 2)));
-      var index = labels.indexOf(label);
-      var collides = placed.some(function (other) {
-        var shared = Math.min(x + width, other.x + other.width) - Math.max(x, other.x);
-        return shared > (Math.abs(index - labels.indexOf(other)) === 1 ? LABEL_SLACK : -space);
-      });
-      if (collides && label === labels[0]) {
-        x = Math.min.apply(null, placed.map(function (other) { return other.x; })) - space - width;
-        collides = x < Math.max(0, label.center - width);
-      } else if (collides && label === labels[labels.length - 1]) {
-        x = Math.max.apply(null, placed.map(function (other) { return other.x + other.width; })) + space;
-        collides = x > Math.min(CANVAS_WIDTH - width, label.center);
-      }
-      if (!collides) {
-        label.x = x;
-        placed.push(label);
-      }
-    });
-  }
-
+  // drawMonthBands draws the stipple and boundary of each month, and returns
+  // where to label them.
   function drawMonthBands(points, xAt) {
     var starts = points.filter(function (p, i) {
       return i === 0 || p.at.getMonth() !== points[i - 1].at.getMonth() ||
         p.at.getFullYear() !== points[i - 1].at.getFullYear();
     });
-    var labels = starts.map(function (p, i) {
+    return starts.map(function (p, i) {
       var from = xAt(p.at);
       var to = i + 1 < starts.length ? xAt(starts[i + 1].at) : RIGHT;
       var month = p.at.getMonth();
@@ -200,45 +205,49 @@
         band.style.backgroundPosition = -(from % 4) + "px " + -(TOP % 4) + "px";
       }
       box("boundary", from, TOP, 1, PLOT_HEIGHT);
-      var name = MONTH_NAMES[month];
-      return { name: name, width: textWidth("body", name), bandWidth: to - from,
-        center: Math.floor((from + to) / 2) };
-    });
-    placeMonthLabels(labels);
-    labels.forEach(function (label) {
-      if ("x" in label) text("body", label.x, BOTTOM + 10, label.name, 0);
+      return { name: MONTH_NAMES[month], width: to - from, center: Math.floor((from + to) / 2) };
     });
   }
 
-  // clearOfInk reports whether digits in a line box at (x, top) would be at least
-  // margin pixels away from every inked box.
-  function clearOfInk(x, top, width, margin) {
-    return !inked.some(function (b) {
-      return b.x < x + width + margin && b.x + b.width > x - margin &&
-        b.y < top + DIGIT_BOTTOM + margin && b.y + b.height > top + DIGIT_TOP - margin;
+  // nudged lists (x, y), then places ever further right and left of it, up to
+  // reach pixels away.
+  function nudged(x, y, content, reach) {
+    var candidates = [{ x: x, y: y, content: content }];
+    for (var d = 1; d <= reach; d++) {
+      candidates.push({ x: x + d, y: y, content: content }, { x: x - d, y: y, content: content });
+    }
+    return candidates;
+  }
+
+  // labelMonths centres each name under its band, wider bands first. A name may
+  // move until only its end is under the middle of its band, then is shortened.
+  function labelMonths(bands) {
+    bands.slice().sort(function (a, b) {
+      return b.width - a.width || b.center - a.center;
+    }).forEach(function (band) {
+      placeLabel("body", BELOW_PLOT, [band.name, band.name.slice(0, 3)].reduce(function (all, name) {
+        var half = Math.floor(textWidth("body", name) / 2);
+        return all.concat(nudged(band.center - half, BOTTOM + 10, name, half));
+      }, []));
     });
   }
 
-  // endpointLabel writes value above its point, at height y. If that would cross
-  // the series or a gridline, it takes the nearest clear place in the plot below
-  // or above instead, and is left out if there is none within LABEL_REACH.
+  // endpointLabel writes value above its point, at height y. If that place is
+  // taken, it takes the nearest free one in the plot below or above, and is left
+  // out if there is none within LABEL_REACH.
   function endpointLabel(x, y, value) {
     var content = formatTenths(value);
-    var width = textWidth("body", content);
-    x = Math.min(x, RIGHT - 1 - width);
-    var top = y - 18;
-    if (!clearOfInk(x, top, width, 0)) {
-      var candidates = [];
-      for (var d = 0; d <= LABEL_REACH; d++) candidates.push(y + d, y - 19 - d);
-      top = candidates.find(function (t) {
-        return t + DIGIT_TOP > TOP && t + DIGIT_BOTTOM <= BOTTOM && clearOfInk(x, t, width, 1);
-      });
+    x = Math.min(x, RIGHT - 1 - textWidth("body", content));
+    var candidates = [{ x: x, y: y - 18, content: content }];
+    for (var d = 0; d <= LABEL_REACH; d++) {
+      candidates.push({ x: x, y: y + d, content: content }, { x: x, y: y - 19 - d, content: content });
     }
-    if (top !== undefined) text("body", x, top, content, 0);
+    placeLabel("body", PLOT, candidates);
   }
 
-  function monthAndYear(date) {
-    return MONTH_NAMES[date.getMonth()] + " " + date.getFullYear();
+  // monthAndYear writes "April 2026", or with length 3 "Apr 2026".
+  function monthAndYear(date, length) {
+    return MONTH_NAMES[date.getMonth()].slice(0, length) + " " + date.getFullYear();
   }
 
   function pad(n) {
@@ -249,7 +258,7 @@
     var t = new Date(window.renderContext.generatedAt * 1000);
     var stamp = t.getFullYear() + "/" + pad(t.getMonth() + 1) + "/" + pad(t.getDate()) +
       " " + pad(t.getHours()) + ":" + pad(t.getMinutes());
-    text("small", RIGHT, 462, stamp, 1);
+    placeLabel("small", CANVAS, [{ x: RIGHT - textWidth("small", stamp), y: 462, content: stamp }]);
   }
 
   function draw() {
@@ -258,12 +267,13 @@
     var unit = data.unit || "";
     var points = usableReadings(data);
     if (points.length) points = historyWindow(points);
-
-    text("title", LEFT, 5, title, 0);
+    // The title is never moved or left out, however long it is.
+    placeLabel("title", null, [{ x: LEFT, y: 5, content: title }]);
     drawTimestamp();
     if (points.length < 2) {
       console.error("chart: need at least two readings, have " + points.length);
-      text("body", (LEFT + RIGHT) / 2, (TOP + BOTTOM) / 2, "Not enough readings", 0.5);
+      var none = "Not enough readings";
+      placeLabel("body", PLOT, [{ x: (LEFT + RIGHT - textWidth("body", none)) / 2 | 0, y: (TOP + BOTTOM) / 2, content: none }]);
       return;
     }
 
@@ -280,19 +290,31 @@
       return BOTTOM - Math.trunc((value - min) / (max - min) * PLOT_HEIGHT);
     }
 
-    text("body", LEFT, 34, monthAndYear(first.at) + " \u2014 " + monthAndYear(last.at), 0);
-    var change = last.value - first.value;
-    text("body", RIGHT, 34, (change >= 0 ? "+" : "") + formatTenths(change) + " " + unit, 1);
+    var difference = last.value - first.value;
+    var change = (difference >= 0 ? "+" : "") + formatTenths(difference) + " " + unit;
+    placeLabel("body", CANVAS, [{ x: RIGHT - textWidth("body", change), y: 34, content: change }]);
+    placeLabel("body", CANVAS, [undefined, 3].map(function (length) {
+      var range = monthAndYear(first.at, length) + " \u2014 " + monthAndYear(last.at, length);
+      return { x: LEFT, y: 34, content: range };
+    }));
 
-    drawMonthBands(points, xAt);
+    var bands = drawMonthBands(points, xAt);
 
     ink(LEFT, BOTTOM, PLOT_WIDTH, 1);
     ink(LEFT, TOP, 1, PLOT_HEIGHT);
     ink(RIGHT, TOP, 1, PLOT_HEIGHT);
+    var ticks = [];
     for (var value = min; value <= max; value += GRID_STEP) {
       ink(LEFT, yAt(value), PLOT_WIDTH, 1);
-      text("body", 30, yAt(value) - 9, value.toFixed(0), 0);
+      ticks.push(value);
     }
+    // The ends of the scale are labelled first; crowded numbers between them are
+    // left out. A long number starts further left, off the axis.
+    [min, max].concat(ticks.slice(1, -1)).forEach(function (value) {
+      var tick = value.toFixed(0);
+      var x = Math.min(30, LEFT - 2 - textWidth("body", tick));
+      placeLabel("body", CANVAS, [{ x: x, y: yAt(value) - 9, content: tick }]);
+    });
 
     var columns = [];
     points.forEach(function (p, i) {
@@ -301,8 +323,9 @@
     });
     drawColumns(columns);
 
-    endpointLabel(LEFT + 8, yAt(first.value), first.value);
+    labelMonths(bands);
     endpointLabel(RIGHT - 42, yAt(last.value), last.value);
+    endpointLabel(LEFT + 8, yAt(first.value), first.value);
   }
 
   draw();

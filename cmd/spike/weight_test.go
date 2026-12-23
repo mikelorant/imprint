@@ -547,13 +547,15 @@ func TestWeightShortLastMonthLabelMovesRight(t *testing.T) {
 	}
 }
 
-func TestWeightShortLastMonthLabelWithoutRoomIsHidden(t *testing.T) {
+func TestWeightShortLastMonthLabelWithoutRoomIsAbbreviated(t *testing.T) {
+	// September is one point on the right axis: neither there nor nudged is
+	// there room for its name beside August, but there is for "Sep".
 	runs := monthLabels(t, renderReadings(t, monthly(noonUTC(2026, time.January, 1), noonUTC(2026, time.September, 1))...))
-	if len(runs) != 8 {
-		t.Fatalf("%d month labels %v, want January to August", len(runs), runs)
+	if len(runs) != 9 {
+		t.Fatalf("%d month labels %v, want January to September", len(runs), runs)
 	}
-	if last := runs[len(runs)-1]; last.Max.X > 768 {
-		t.Errorf("August reaches %v", last)
+	if last := runs[8]; last.Dx() > 30 || last.Max.X > 800 {
+		t.Errorf("September is at %v, want it shortened", last)
 	}
 }
 
@@ -615,6 +617,73 @@ func TestWeightLabelWithoutRoomIsHidden(t *testing.T) {
 	}
 }
 
+// A unit this long pushes the change into the usual date range.
+func TestWeightDateRangeIsAbbreviatedBesideALongChange(t *testing.T) {
+	header := func(unit string) *image.RGBA {
+		data := fmt.Sprintf(`{"title":"WEIGHT","unit":%q,"readings":[%s,%s]}`,
+			unit, reading(1, 81), reading(20, 79))
+		dir := writeFiles(t, map[string]string{"input.json": data})
+		return renderWeight(t, filepath.Join(dir, "input.json")).Image
+	}
+	// "December 2026 \u2014 December 2026" ends past x=262, the short form by 240.
+	beyond := image.Rect(240, 34, 262, 54)
+	if blackPixels(header("KG"), beyond) == 0 {
+		t.Fatalf("the full date range does not reach %v", beyond)
+	}
+	long := header(strings.Repeat("W", 33))
+	if n := blackPixels(long, beyond); n != 0 {
+		t.Errorf("%d black pixels in %v, want a shorter date range", n, beyond)
+	}
+	if blackPixels(long, image.Rect(64, 34, 240, 54)) == 0 {
+		t.Error("the date range was left out")
+	}
+}
+
+// tickRows returns the height of each run of ink left of the y axis, in the
+// rows of the plot and the numbers beside its ends.
+func tickRows(img *image.RGBA) []int {
+	var runs []int
+	above := false
+	for y := 55; y < 436; y++ {
+		inked := false
+		for x := range 62 {
+			inked = inked || img.RGBAAt(x, y) != white
+		}
+		switch {
+		case inked && above:
+			runs[len(runs)-1]++
+		case inked:
+			runs = append(runs, 1)
+		}
+		above = inked
+	}
+	return runs
+}
+
+func TestWeightCrowdedTickLabelsDoNotOverlap(t *testing.T) {
+	// 0 to 1000 in steps of 5 puts gridlines under 2px apart.
+	runs := tickRows(renderReadings(t, reading(1, 0), reading(20, 1000)).Image)
+	if len(runs) < 6 {
+		t.Errorf("%d tick labels, want at least 6", len(runs))
+	}
+	if slices.Max(runs) > 13 {
+		t.Errorf("tick labels overlap: heights %v", runs)
+	}
+}
+
+func TestWeightLongTickLabelsMoveOffTheAxis(t *testing.T) {
+	res := renderReadings(t, reading(1, 995), reading(20, 1000))
+	// "1000" at its usual x=30 would cross the axis at x=64.
+	for y := 58; y < 71; y++ {
+		if got := res.Image.RGBAAt(63, y); got != white && y != 64 {
+			t.Errorf("tick label touches the axis at (63,%d)", y)
+		}
+	}
+	if len(tickRows(res.Image)) != 2 {
+		t.Errorf("tick rows %v, want 995 and 1000", tickRows(res.Image))
+	}
+}
+
 // Rounding must match the legacy renderer's "%.1f", including exact ties.
 func TestWeightFormatMatchesGo(t *testing.T) {
 	values := []float64{
@@ -631,7 +700,7 @@ func TestWeightFormatMatchesGo(t *testing.T) {
 	}
 	res := renderPackage(t, writeFiles(t, map[string]string{
 		"chart.js": string(chart),
-		"index.html": `<style>body { margin: 0 } #chart div { position: absolute; line-height: 10px }</style><div id="chart"></div><script>window.renderContext = {generatedAt: 0};</script>
+		"index.html": `<style>body { margin: 0 } #chart div { position: absolute; line-height: 10px }</style><div id="chart"></div><script>window.renderContext = {generatedAt: 0}; window.data = {readings: [{timestamp: 0, value: 0}, {timestamp: 1, value: 0}]};</script>
 <script src="chart.js"></script>
 <script>console.log([` + strings.Join(list, ",") + `].map(window.formatTenths).join(" "));</script>`,
 	}), "index.html")
