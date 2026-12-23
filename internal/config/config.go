@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -14,6 +15,10 @@ import (
 
 // fileName is the configuration file at the root of a content package.
 const fileName = "pipeline.yaml"
+
+// maxFileBytes caps pipeline.yaml, which also bounds the cost of expanding its
+// aliases.
+const maxFileBytes = 64 << 10
 
 // Stage timeouts used when pipeline.yaml sets none.
 const (
@@ -117,7 +122,7 @@ func Load(packageDir string) (Config, error) {
 		return Config{}, fmt.Errorf("open package: %w", err)
 	}
 	defer root.Close()
-	data, err := root.ReadFile(fileName)
+	data, err := readFile(root)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", fileName, err)
 	}
@@ -130,6 +135,33 @@ func Load(packageDir string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: %w", fileName, err)
 	}
 	return cfg, nil
+}
+
+// readFile returns pipeline.yaml, which must be a regular file of at most
+// maxFileBytes.
+func readFile(root *os.Root) ([]byte, error) {
+	// Without O_NONBLOCK, opening a FIFO waits for a writer.
+	file, err := root.OpenFile(fileName, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file (%s)", info.Mode().Type())
+	}
+	// One byte past the cap tells an oversize file from one that fits.
+	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileBytes {
+		return nil, fmt.Errorf("larger than %d bytes", maxFileBytes)
+	}
+	return data, nil
 }
 
 // decode parses exactly one YAML document, rejecting unknown and repeated keys.

@@ -236,6 +236,31 @@ func TestLoadStaysInsidePackage(t *testing.T) {
 	}
 }
 
+func TestLoadCapsFileSize(t *testing.T) {
+	// padded is the minimal configuration grown to size with one comment.
+	padded := func(size int) string {
+		return minimalYAML + "#" + strings.Repeat("x", size-len(minimalYAML)-1)
+	}
+	if _, err := Load(writePackage(t, padded(maxFileBytes))); err != nil {
+		t.Errorf("Load at the cap: %v", err)
+	}
+	_, err := Load(writePackage(t, padded(maxFileBytes+1)))
+	if err == nil || !strings.Contains(err.Error(), "larger than 65536 bytes") {
+		t.Errorf("Load over the cap: error = %v", err)
+	}
+}
+
+func TestLoadRejectsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, fileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(dir)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("Load error = %v", err)
+	}
+}
+
 func TestExpandEnv(t *testing.T) {
 	env := map[string]string{"HOME_DIR": "/home/u", "_x1": "y", "EMPTY": "", "NESTED": "${_x1}"}
 	lookup := func(name string) (string, bool) {
