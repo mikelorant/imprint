@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 	"time"
-	_ "time/tzdata" // -timezone must work on hosts without a zone database
+	_ "time/tzdata" // TZ and -timezone must work on hosts without a zone database
 )
 
 func main() {
@@ -30,7 +30,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	flags.IntVar(&opts.Height, "height", 480, "output height in pixels")
 	dataPath := flags.String("data", "", "JSON file; renders -html as a Go template with .Data and .Context")
 	generatedAt := flags.String("generated-at", "", "RFC 3339 generation time for -data (default now)")
-	timezone := flags.String("timezone", "UTC", "IANA timezone for -data dates")
+	timezone := flags.String("timezone", "", "IANA timezone for -data dates (default TZ, else the system zone)")
 	flags.DurationVar(&opts.Timeout, "timeout", 15*time.Second, "render deadline; scripts get half")
 	if err := flags.Parse(args); err != nil {
 		return err

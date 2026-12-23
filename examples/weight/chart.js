@@ -2,7 +2,6 @@
 // absolutely positioned box on whole pixels, so nothing is antialiased but text.
 // Classic script: the engine does not run ES modules.
 (function () {
-  var HISTORY_MONTHS = 8;
   var GRID_STEP = 5;
   // Larger magnitudes are not weights, and would draw gridlines without end.
   var VALUE_LIMIT = 1000;
@@ -65,11 +64,19 @@
     });
   }
 
-  // historyWindow keeps the readings from the first day of the latest reading's
-  // month, minus HISTORY_MONTHS, in the render timezone.
+  // historyWindow keeps every reading, unless the package narrows the window
+  // with <div id="chart" data-history-months="8">: then it keeps those from the
+  // first day of the latest reading's month, minus that many months, in the
+  // render timezone.
   function historyWindow(readings) {
+    var setting = chart.getAttribute("data-history-months");
+    if (setting === null) return readings;
+    var months = Number(setting);
+    if (!Number.isInteger(months) || months < 1) {
+      throw new Error("chart: data-history-months must be a positive whole number, not \"" + setting + "\"");
+    }
     var latest = readings[readings.length - 1].at;
-    var cutoff = new Date(latest.getFullYear(), latest.getMonth() - HISTORY_MONTHS, 1);
+    var cutoff = new Date(latest.getFullYear(), latest.getMonth() - months, 1);
     return readings.filter(function (r) { return r.at >= cutoff; });
   }
 
@@ -119,7 +126,8 @@
 
   function drawMonthBands(points, xAt) {
     var starts = points.filter(function (p, i) {
-      return i === 0 || p.at.getMonth() !== points[i - 1].at.getMonth();
+      return i === 0 || p.at.getMonth() !== points[i - 1].at.getMonth() ||
+        p.at.getFullYear() !== points[i - 1].at.getFullYear();
     });
     starts.forEach(function (p, i) {
       var from = xAt(p.at);

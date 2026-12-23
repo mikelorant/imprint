@@ -25,9 +25,10 @@ type renderContext struct {
 	Height      int    `json:"height"`
 }
 
-// loadView reads one JSON document and the render context. It sets time.Local
-// to the timezone, because the engine's scripts have no other way to learn it:
-// their Date reads time.Local.
+// loadView reads one JSON document and the render context. An empty timezone
+// keeps time.Local, which Go takes from TZ or else the system. Any other one
+// replaces time.Local, because the engine's scripts have no other way to learn
+// it: their Date reads time.Local.
 func loadView(dataPath, generatedAt, timezone string, width, height int) (*documentView, error) {
 	raw, err := os.ReadFile(dataPath)
 	if err != nil {
@@ -48,15 +49,18 @@ func loadView(dataPath, generatedAt, timezone string, width, height int) (*docum
 			return nil, fmt.Errorf("-generated-at: %w", err)
 		}
 	}
-	loc, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, fmt.Errorf("-timezone: %w", err)
+	// LoadLocation reads "" as UTC, not as the local zone.
+	if timezone != "" {
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			return nil, fmt.Errorf("-timezone: %w", err)
+		}
+		time.Local = loc
 	}
-	time.Local = loc
 
 	return &documentView{
 		Data:    data,
-		Context: renderContext{GeneratedAt: at.Unix(), Timezone: timezone, Width: width, Height: height},
+		Context: renderContext{GeneratedAt: at.Unix(), Timezone: time.Local.String(), Width: width, Height: height},
 	}, nil
 }
 

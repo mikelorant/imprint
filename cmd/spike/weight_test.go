@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -207,8 +208,13 @@ func weightView(t *testing.T, dataPath string) *documentView {
 
 func renderWeight(t *testing.T, dataPath string) renderResult {
 	t.Helper()
+	return renderWeightPackage(t, weightDir, dataPath)
+}
+
+func renderWeightPackage(t *testing.T, dir, dataPath string) renderResult {
+	t.Helper()
 	res, err := render(context.Background(), renderOptions{
-		Dir: weightDir, HTML: "index.html", Width: 800, Height: 480,
+		Dir: dir, HTML: "index.html", Width: 800, Height: 480,
 		Timeout: 30 * time.Second, View: weightView(t, dataPath),
 	})
 	if err != nil {
@@ -223,9 +229,44 @@ func renderWeight(t *testing.T, dataPath string) renderResult {
 // renderReadings renders the weight package over the given JSON array items.
 func renderReadings(t *testing.T, readings ...string) renderResult {
 	t.Helper()
+	return renderWeight(t, writeReadings(t, readings...))
+}
+
+// writeReadings writes a data file holding the given JSON array items.
+func writeReadings(t *testing.T, readings ...string) string {
+	t.Helper()
 	data := fmt.Sprintf(`{"title":"WEIGHT","unit":"KG","readings":[%s]}`, strings.Join(readings, ","))
-	dir := writeFiles(t, map[string]string{"input.json": data})
-	return renderWeight(t, filepath.Join(dir, "input.json"))
+	return filepath.Join(writeFiles(t, map[string]string{"input.json": data}), "input.json")
+}
+
+// narrowedPackage copies the weight package and sets its history window.
+func narrowedPackage(t *testing.T, months string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(weightDir)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "index.html")
+	html, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const element = `<div id="chart">`
+	if !bytes.Contains(html, []byte(element)) {
+		t.Fatalf("index.html has no %s", element)
+	}
+	narrowed := bytes.Replace(html, []byte(element),
+		[]byte(`<div id="chart" data-history-months="`+months+`">`), 1)
+	if err := os.WriteFile(path, narrowed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// renderNarrowed renders the readings with an eight month history window.
+func renderNarrowed(t *testing.T, readings ...string) renderResult {
+	t.Helper()
+	return renderWeightPackage(t, narrowedPackage(t, "8"), writeReadings(t, readings...))
 }
 
 func reading(day int, value float64) string {
@@ -271,7 +312,6 @@ func TestWeightUnusableAndOldReadingsAreIgnored(t *testing.T) {
 		`{"value":80}`,
 		`null`,
 		`{"timestamp":1e300,"value":80}`,
-		`{"timestamp":1743465600,"value":120}`, // April 2025, before the history window
 		reading(10, 1e300),
 		reading(11, -1e300),
 		reading(12, 1001),
@@ -284,23 +324,114 @@ func TestWeightUnusableAndOldReadingsAreIgnored(t *testing.T) {
 	}
 }
 
-// The latest reading is in December, so the window opens at midnight on 1 April
-// in the render timezone, which is still 31 March in UTC.
-func TestWeightHistoryCutoff(t *testing.T) {
+// By default the chart covers everything recorded, here two years.
+func TestWeightShowsAllRecordedHistory(t *testing.T) {
+	day := func(year int, month time.Month, d int) time.Time {
+		return time.Date(year, month, d, 0, 0, 0, 0, time.UTC)
+	}
+	first, middle, last := day(2024, time.December, 20), day(2026, time.June, 5), day(2026, time.December, 20)
+	res := renderReadings(t, readingAt(first, 83), readingAt(day(2025, time.June, 10), 82),
+		readingAt(middle, 81), readingAt(last, 79))
+	if len(res.Log) != 0 {
+		t.Fatalf("script log: %q", res.Log)
+	}
+	// Each reading starts its own band, including the one in the same calendar
+	// month as the reading before it, a year earlier.
+	for _, at := range []time.Time{day(2025, time.June, 10), middle} {
+		x := 64 + int(float64(at.Sub(first))/float64(last.Sub(first))*704)
+		wantPixel(t, res.Image, x, 100, grey)
+	}
+}
+
+// A narrowed window opens on the first day of the latest reading's month, less
+// the months set. Here that is midnight on 1 April in the render timezone,
+// which is still 31 March in UTC.
+func TestWeightNarrowedHistoryWindow(t *testing.T) {
 	sydney, err := time.LoadLocation(weightTimezone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cutoff := time.Date(2026, time.April, 1, 0, 0, 0, 0, sydney)
-	without := renderReadings(t, reading(1, 81), reading(20, 79))
-	on := renderReadings(t, readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
-	before := renderReadings(t, readingAt(cutoff.Add(-time.Second), 120),
-		readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
+	without := renderNarrowed(t, reading(1, 81), reading(20, 79))
+	on := renderNarrowed(t, readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
+	before := []string{readingAt(cutoff.Add(-time.Second), 120),
+		readingAt(cutoff, 83), reading(1, 81), reading(20, 79)}
 	if bytes.Equal(on.Image.Pix, without.Image.Pix) {
 		t.Error("the reading on the cutoff was dropped")
 	}
-	if !bytes.Equal(before.Image.Pix, on.Image.Pix) {
+	if !bytes.Equal(renderNarrowed(t, before...).Image.Pix, on.Image.Pix) {
 		t.Error("the reading before the cutoff was drawn")
+	}
+	if bytes.Equal(renderReadings(t, before...).Image.Pix, on.Image.Pix) {
+		t.Error("the default window dropped the reading before the cutoff")
+	}
+}
+
+func TestWeightRejectsBadHistoryWindow(t *testing.T) {
+	data := writeReadings(t, reading(1, 81), reading(20, 79))
+	for _, months := range []string{"", "0", "-1", "1.5", "all"} {
+		t.Run(months, func(t *testing.T) {
+			res := renderWeightPackage(t, narrowedPackage(t, months), data)
+			if !slices.ContainsFunc(res.Log, func(line string) bool {
+				return strings.Contains(line, "data-history-months must be")
+			}) {
+				t.Errorf("log does not reject %q: %q", months, res.Log)
+			}
+		})
+	}
+}
+
+// The child process of TestWeightTimezoneFromEnvironment renders the fixture
+// to the path in this variable, passing -timezone only if the other is set.
+const (
+	childOutEnv      = "SPIKE_TEST_OUT"
+	childTimezoneEnv = "SPIKE_TEST_TIMEZONE"
+)
+
+// Go reads TZ once, at start, so each environment needs its own process.
+func TestWeightTimezoneFromEnvironment(t *testing.T) {
+	if out := os.Getenv(childOutEnv); out != "" {
+		args := []string{"-dir", weightDir, "-data", weightInput,
+			"-generated-at", weightGeneratedAt, "-timeout", "30s", "-out", out}
+		if timezone := os.Getenv(childTimezoneEnv); timezone != "" {
+			args = append(args, "-timezone", timezone)
+		}
+		if err := run(context.Background(), args, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	render := func(t *testing.T, tz, flag string) []byte {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "weight.png")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestWeightTimezoneFromEnvironment$")
+		cmd.Env = append(os.Environ(), "TZ="+tz, childOutEnv+"="+out, childTimezoneEnv+"="+flag)
+		if log, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("TZ=%s: %v\n%s", tz, err, log)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	golden, err := os.ReadFile(weightGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "America/Los_Angeles"
+	sydney, losAngeles := render(t, weightTimezone, ""), render(t, other, "")
+	if !bytes.Equal(sydney, golden) {
+		t.Error("TZ=" + weightTimezone + " does not render the golden image")
+	}
+	if bytes.Equal(losAngeles, golden) {
+		t.Error("TZ=" + other + " renders as " + weightTimezone)
+	}
+	if !bytes.Equal(losAngeles, render(t, weightTimezone, other)) {
+		t.Error("-timezone " + other + " differs from TZ=" + other)
+	}
+	if !bytes.Equal(render(t, other, weightTimezone), golden) {
+		t.Error("-timezone did not override TZ")
 	}
 }
 
