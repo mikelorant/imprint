@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -13,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testPackageHTML = `<!doctype html>
@@ -511,6 +514,50 @@ func TestRenderFailuresLeaveNoOutputFile(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("preserves existing output file", func(t *testing.T) {
+		dir := writeStagePackage(t, makeRenderYAML("", ""), `{"ok":true}`, `<!doctype html><body>{{ .Missing }}</body>`)
+		outDir := t.TempDir()
+		out := filepath.Join(outDir, "out.png")
+		const existing = "existing-output-content"
+		if err := os.WriteFile(out, []byte(existing), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runCLIWithInput(t, "", "render", dir, "-o", out)
+		if code != exitError || len(stdout) != 0 || !strings.Contains(stderr, "compose:") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, string(stdout), stderr)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("read existing output: %v", err)
+		}
+		if string(got) != existing {
+			t.Fatalf("existing output changed: got=%q want=%q", string(got), existing)
+		}
+		entries, err := os.ReadDir(outDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "out.png" {
+			t.Fatalf("unexpected files in output dir: %v", entries)
+		}
+	})
+}
+
+func TestFetchAndTransformRespectCanceledContext(t *testing.T) {
+	dir := writeStagePackage(t, makeRenderYAML("", ""), `{"ok":true}`, "")
+	for _, sub := range []string{"fetch", "transform"} {
+		t.Run(sub, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			var stdout, stderr bytes.Buffer
+			code := execute(ctx, []string{sub, dir}, strings.NewReader(""), &stdout, &stderr)
+			if code != exitError || stdout.Len() != 0 {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
 }
 
 func TestUnsupportedCommandsAbsent(t *testing.T) {
@@ -522,12 +569,18 @@ func TestUnsupportedCommandsAbsent(t *testing.T) {
 	}
 }
 
-func TestSubprocessTimezoneSensitivity(t *testing.T) {
+func buildTestBinary(t *testing.T) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "imprint")
 	build := exec.Command("go", "build", "-tags", "webengine_nonet", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build imprint: %v\n%s", err, out)
 	}
+	return bin
+}
+
+func TestSubprocessTimezoneSensitivity(t *testing.T) {
+	bin := buildTestBinary(t)
 
 	dir := writeStagePackage(t, makeRenderYAML("", ""), `{"ok":true}`, "")
 	runWithTZ := func(tz string) string {
@@ -551,5 +604,120 @@ func TestSubprocessTimezoneSensitivity(t *testing.T) {
 	}
 	if sydney == utc {
 		t.Fatal("expected TZ=Australia/Sydney and TZ=UTC outputs to differ")
+	}
+}
+
+func TestSubprocessSignalCancellation(t *testing.T) {
+	bin := buildTestBinary(t)
+
+	for _, tc := range []struct {
+		name string
+		sig  syscall.Signal
+	}{
+		{name: "SIGINT", sig: syscall.SIGINT},
+		{name: "SIGTERM", sig: syscall.SIGTERM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fifoDir := t.TempDir()
+			readyFIFO := filepath.Join(fifoDir, "ready.fifo")
+			holdFIFO := filepath.Join(fifoDir, "hold.fifo")
+			if err := syscall.Mkfifo(readyFIFO, 0o600); err != nil {
+				t.Fatalf("mkfifo ready: %v", err)
+			}
+			if err := syscall.Mkfifo(holdFIFO, 0o600); err != nil {
+				t.Fatalf("mkfifo hold: %v", err)
+			}
+
+			srcYAML := "  type: exec\n  command: sh\n  args: ['-c', 'printf ready > \"$1\"; exec cat < \"$2\"', '_', '" + readyFIFO + "', '" + holdFIFO + "']\n"
+			dir := writeStagePackage(t, makeRenderYAML(srcYAML, ""), "", "")
+			outDir := t.TempDir()
+			outPath := filepath.Join(outDir, "out.png")
+			debugDir := filepath.Join(t.TempDir(), "debug")
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			var stdout, stderr bytes.Buffer
+			cmd := exec.CommandContext(ctx, bin, "render", dir, "-o", outPath, "--debug-dir", debugDir)
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("start imprint: %v", err)
+			}
+
+			doneCh := make(chan error, 1)
+			go func() {
+				doneCh <- cmd.Wait()
+			}()
+
+			readyCh := make(chan error, 1)
+			go func() {
+				data, err := os.ReadFile(readyFIFO)
+				if err != nil {
+					readyCh <- err
+					return
+				}
+				if string(data) != "ready" {
+					readyCh <- errors.New("unexpected ready marker: " + string(data))
+					return
+				}
+				readyCh <- nil
+			}()
+
+			select {
+			case err := <-readyCh:
+				if err != nil {
+					_ = cmd.Process.Kill()
+					<-doneCh
+					t.Fatalf("wait ready: %v (stderr=%q)", err, stderr.String())
+				}
+			case err := <-doneCh:
+				if f, openErr := os.OpenFile(readyFIFO, os.O_WRONLY|syscall.O_NONBLOCK, 0); openErr == nil {
+					_ = f.Close()
+				}
+				t.Fatalf("imprint exited before ready: %v (stderr=%q)", err, stderr.String())
+			case <-ctx.Done():
+				_ = cmd.Process.Kill()
+				<-doneCh
+				t.Fatalf("timed out waiting for exec source readiness (stderr=%q)", stderr.String())
+			}
+
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatalf("send %s: %v", tc.name, err)
+			}
+
+			var waitErr error
+			select {
+			case waitErr = <-doneCh:
+			case <-ctx.Done():
+				_ = cmd.Process.Kill()
+				<-doneCh
+				t.Fatalf("timed out waiting for imprint exit after %s (stderr=%q)", tc.name, stderr.String())
+			}
+
+			var exitErr *exec.ExitError
+			if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() != exitError {
+				t.Fatalf("exit err = %v, want exit code %d (stderr=%q)", waitErr, exitError, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "context canceled") {
+				t.Fatalf("stderr = %q, want context canceled", stderr.String())
+			}
+
+			outEntries, err := os.ReadDir(outDir)
+			if err != nil {
+				t.Fatalf("read output dir: %v", err)
+			}
+			if len(outEntries) != 0 {
+				t.Fatalf("expected no output or temp files in %s, found %v", outDir, outEntries)
+			}
+			if debugEntries, err := os.ReadDir(debugDir); err == nil && len(debugEntries) != 0 {
+				t.Fatalf("expected no debug files in %s, found %v", debugDir, debugEntries)
+			} else if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("read debug dir: %v", err)
+			}
+		})
 	}
 }

@@ -80,8 +80,7 @@ func newFetchCmd(env *cliEnv) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = env.stdout.Write(raw)
-			return err
+			return (destination.Stdout{Writer: env.stdout}).Deliver(cmd.Context(), encode.Artifact{Bytes: raw})
 		},
 	}
 }
@@ -108,8 +107,7 @@ func newTransformCmd(env *cliEnv) *cobra.Command {
 			if err := enc.Encode(data); err != nil {
 				return fmt.Errorf("transform: encode output: %w", err)
 			}
-			_, err = env.stdout.Write(buf.Bytes())
-			return err
+			return (destination.Stdout{Writer: env.stdout}).Deliver(cmd.Context(), encode.Artifact{Bytes: buf.Bytes(), MIME: "application/json"})
 		},
 	}
 }
