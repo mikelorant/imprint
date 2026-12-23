@@ -1,5 +1,7 @@
 # imprint
 
+<p align="left"><img src="assets/logo.png" alt="imprint logo" width="200"></p>
+
 `imprint` is a pure-Go content compiler for e-ink and low-bit-depth displays. It takes a content package directory containing `pipeline.yaml`, acquires data, transforms it, composes HTML/CSS/JS with local assets, renders it offline via `go-webengine` (built with `-tags webengine_nonet`, with no network access inside the renderer), encodes it to a display-ready PNG (such as an 800×480 2-bit greyscale indexed PNG), and delivers it to a configured destination.
 
 ## Install
