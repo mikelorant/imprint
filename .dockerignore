@@ -1,0 +1,16 @@
+.git
+.github
+.scratch
+.worktrees
+.task
+reference
+HANDOFF.md
+.env*
+bin
+dist
+.DS_Store
+examples
+testdata
+docs
+scripts
+integration

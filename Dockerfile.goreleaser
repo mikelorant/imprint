@@ -1,0 +1,19 @@
+FROM alpine:3.25
+
+ARG TARGETPLATFORM
+
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -g 65532 -S imprint \
+    && adduser -u 65532 -S -G imprint -h /home/imprint -s /sbin/nologin imprint \
+    && mkdir -p /var/lib/imprint/state \
+    && chown 65532:65532 /var/lib/imprint/state \
+    && chmod 0700 /var/lib/imprint/state
+
+COPY ${TARGETPLATFORM}/imprint /usr/local/bin/imprint
+
+ENV XDG_STATE_HOME=/var/lib/imprint/state
+
+USER 65532:65532
+WORKDIR /
+
+ENTRYPOINT ["/usr/local/bin/imprint"]

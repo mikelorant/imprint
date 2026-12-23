@@ -1,0 +1,31 @@
+# One-shot content compiler. Scheduling is external (cron, systemd, CI).
+#
+# Run a package:
+#   IMPRINT_PACKAGE=/path/to/pkg docker compose run --rm imprint run /package
+#
+# Preview with a fixture:
+#   IMPRINT_PACKAGE=/path/to/pkg docker compose run --rm imprint \
+#     preview /package --fixture fixtures/withings-input.json -o - > preview.png
+#
+# OAuth login (browser callbacks to 127.0.0.1 do not reach a container; use
+# --manual and paste the redirected URL):
+#   IMPRINT_PACKAGE=/path/to/pkg docker compose run --rm imprint \
+#     auth login /package --manual
+
+services:
+  imprint:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: "no"
+    environment:
+      TZ: ${TZ:-UTC}
+      XDG_STATE_HOME: /var/lib/imprint/state
+      WITHINGS_CLIENT_ID: ${WITHINGS_CLIENT_ID:-}
+      WITHINGS_CLIENT_SECRET: ${WITHINGS_CLIENT_SECRET:-}
+    volumes:
+      - ${IMPRINT_PACKAGE:-./package}:/package:ro
+      - imprint-state:/var/lib/imprint/state
+
+volumes:
+  imprint-state:
