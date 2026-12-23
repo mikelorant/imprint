@@ -1,0 +1,175 @@
+// Package config loads a content package's pipeline.yaml.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// fileName is the configuration file at the root of a content package.
+const fileName = "pipeline.yaml"
+
+// Stage timeouts used when pipeline.yaml sets none.
+const (
+	DefaultSourceTimeout    = 15 * time.Second
+	DefaultTransformTimeout = 5 * time.Second
+	DefaultRenderTimeout    = 15 * time.Second
+)
+
+const (
+	defaultTransformType = "identity"
+	defaultBitDepth      = 2
+	defaultDithering     = "none"
+	defaultOverflow      = "error"
+)
+
+// Duration is a time.Duration written in YAML as a string such as "15s".
+type Duration struct{ time.Duration }
+
+// UnmarshalYAML parses the string form accepted by time.ParseDuration.
+func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
+	var text string
+	if err := node.Decode(&text); err != nil {
+		return err
+	}
+	parsed, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", node.Line, err)
+	}
+	d.Duration = parsed
+	return nil
+}
+
+// Config is a content package's pipeline.yaml.
+type Config struct {
+	Version     int                `yaml:"version"`
+	Name        string             `yaml:"name"`
+	Source      SourceConfig       `yaml:"source"`
+	Transform   TransformConfig    `yaml:"transform"`
+	Render      RenderConfig       `yaml:"render"`
+	Encode      EncodeConfig       `yaml:"encode"`
+	Destination *DestinationConfig `yaml:"destination,omitempty"`
+}
+
+// SourceConfig says where input comes from. Path, Command and Args keep their
+// ${VAR} references; see ExpandEnv.
+type SourceConfig struct {
+	Type     string    `yaml:"type"`
+	Path     string    `yaml:"path,omitempty"`
+	Command  string    `yaml:"command,omitempty"`
+	Args     []string  `yaml:"args,omitempty"`
+	Timeout  *Duration `yaml:"timeout,omitempty"`
+	MaxBytes *int64    `yaml:"max_bytes,omitempty"` // nil means the source's own limit
+}
+
+// TransformConfig says how input is normalised.
+type TransformConfig struct {
+	Type    string    `yaml:"type,omitempty"`
+	File    string    `yaml:"file,omitempty"`
+	Expr    string    `yaml:"expr,omitempty"`
+	Timeout *Duration `yaml:"timeout,omitempty"`
+}
+
+// RenderConfig says how the template becomes an image.
+type RenderConfig struct {
+	Type       string    `yaml:"type"`
+	Backend    string    `yaml:"backend"`
+	Template   string    `yaml:"template"`
+	Width      int       `yaml:"width"`
+	Height     int       `yaml:"height"`
+	JavaScript *bool     `yaml:"javascript,omitempty"` // read with JavaScriptEnabled
+	Timeout    *Duration `yaml:"timeout,omitempty"`
+}
+
+// JavaScriptEnabled reports whether page scripts run, which is the default.
+func (r RenderConfig) JavaScriptEnabled() bool {
+	return r.JavaScript == nil || *r.JavaScript
+}
+
+// EncodeConfig says how the rendered image is encoded.
+type EncodeConfig struct {
+	Format    string   `yaml:"format"`
+	BitDepth  *int     `yaml:"bit_depth,omitempty"`
+	Palette   []string `yaml:"palette"`
+	Dithering string   `yaml:"dithering,omitempty"`
+	Overflow  string   `yaml:"overflow,omitempty"`
+}
+
+// DestinationConfig says where the encoded image goes. Path keeps its ${VAR}
+// references; see ExpandEnv.
+type DestinationConfig struct {
+	Type string `yaml:"type"`
+	Path string `yaml:"path,omitempty"`
+}
+
+// Load reads pipeline.yaml from packageDir and fills in omitted defaults,
+// except MaxBytes and JavaScript. It does not expand ${VAR} references.
+func Load(packageDir string) (Config, error) {
+	root, err := os.OpenRoot(packageDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("open package: %w", err)
+	}
+	defer root.Close()
+	data, err := root.ReadFile(fileName)
+	if err != nil {
+		return Config{}, fmt.Errorf("read %s: %w", fileName, err)
+	}
+	cfg, err := decode(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", fileName, err)
+	}
+	cfg.applyDefaults()
+	return cfg, nil
+}
+
+// decode parses exactly one YAML document, rejecting unknown and repeated keys.
+func decode(data []byte) (Config, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var cfg Config
+	if err := decoder.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Config{}, errors.New("file is empty")
+		}
+		return Config{}, err
+	}
+	var extra yaml.Node
+	switch err := decoder.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return cfg, nil
+	case err != nil:
+		return Config{}, err
+	}
+	return Config{}, errors.New("more than one YAML document")
+}
+
+func (c *Config) applyDefaults() {
+	if c.Transform.Type == "" {
+		c.Transform.Type = defaultTransformType
+	}
+	defaultTimeout(&c.Source.Timeout, DefaultSourceTimeout)
+	defaultTimeout(&c.Transform.Timeout, DefaultTransformTimeout)
+	defaultTimeout(&c.Render.Timeout, DefaultRenderTimeout)
+	if c.Encode.BitDepth == nil {
+		depth := defaultBitDepth
+		c.Encode.BitDepth = &depth
+	}
+	if c.Encode.Dithering == "" {
+		c.Encode.Dithering = defaultDithering
+	}
+	if c.Encode.Overflow == "" {
+		c.Encode.Overflow = defaultOverflow
+	}
+}
+
+func defaultTimeout(timeout **Duration, fallback time.Duration) {
+	if *timeout == nil {
+		*timeout = &Duration{fallback}
+	}
+}

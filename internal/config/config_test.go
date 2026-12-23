@@ -1,0 +1,219 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+const minimalYAML = `version: 1
+name: weight
+source:
+  type: stdin
+render:
+  type: html
+  backend: webengine
+  template: index.html
+  width: 800
+  height: 480
+encode:
+  format: png
+  palette: ["#ffffff", "#aaaaaa", "#555555", "#000000"]
+`
+
+const fullYAML = `version: 1
+name: weight
+source:
+  type: exec
+  command: ${WITHINGS}
+  args: [measurements, "${FORMAT}"]
+  timeout: 1s
+  max_bytes: 1024
+transform:
+  type: jq
+  file: transform.jq
+  timeout: 2s
+render:
+  type: html
+  backend: webengine
+  template: index.html
+  width: 800
+  height: 480
+  javascript: false
+  timeout: 3s
+encode:
+  format: png
+  bit_depth: 2
+  palette: ["#FFFFFF", "#aaaaaa", "#555555", "#000000"]
+  dithering: none
+  overflow: error
+destination:
+  type: file
+  path: ${OUT}/weight.png
+`
+
+func writePackage(t *testing.T, yaml string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// replaced returns yaml with old, which must be present, replaced once.
+func replaced(t *testing.T, yaml, old, new string) string {
+	t.Helper()
+	if !strings.Contains(yaml, old) {
+		t.Fatalf("%q is not in the YAML", old)
+	}
+	return strings.Replace(yaml, old, new, 1)
+}
+
+func TestLoadMinimalAppliesDefaults(t *testing.T) {
+	got, err := Load(writePackage(t, minimalYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	depth := 2
+	want := Config{
+		Version:   1,
+		Name:      "weight",
+		Source:    SourceConfig{Type: "stdin", Timeout: &Duration{15 * time.Second}},
+		Transform: TransformConfig{Type: "identity", Timeout: &Duration{5 * time.Second}},
+		Render: RenderConfig{
+			Type: "html", Backend: "webengine", Template: "index.html",
+			Width: 800, Height: 480, Timeout: &Duration{15 * time.Second},
+		},
+		Encode: EncodeConfig{
+			Format: "png", BitDepth: &depth,
+			Palette:   []string{"#ffffff", "#aaaaaa", "#555555", "#000000"},
+			Dithering: "none", Overflow: "error",
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Load = %+v, want %+v", got, want)
+	}
+	if !got.Render.JavaScriptEnabled() {
+		t.Error("JavaScriptEnabled = false, want true by default")
+	}
+}
+
+func TestLoadFullKeepsValuesAndVariables(t *testing.T) {
+	got, err := Load(writePackage(t, fullYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	depth, maxBytes, javascript := 2, int64(1024), false
+	want := Config{
+		Version: 1,
+		Name:    "weight",
+		Source: SourceConfig{
+			Type: "exec", Command: "${WITHINGS}", Args: []string{"measurements", "${FORMAT}"},
+			Timeout: &Duration{time.Second}, MaxBytes: &maxBytes,
+		},
+		Transform: TransformConfig{Type: "jq", File: "transform.jq", Timeout: &Duration{2 * time.Second}},
+		Render: RenderConfig{
+			Type: "html", Backend: "webengine", Template: "index.html",
+			Width: 800, Height: 480, JavaScript: &javascript, Timeout: &Duration{3 * time.Second},
+		},
+		Encode: EncodeConfig{
+			Format: "png", BitDepth: &depth,
+			Palette:   []string{"#FFFFFF", "#aaaaaa", "#555555", "#000000"},
+			Dithering: "none", Overflow: "error",
+		},
+		Destination: &DestinationConfig{Type: "file", Path: "${OUT}/weight.png"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Load = %+v, want %+v", got, want)
+	}
+	if got.Render.JavaScriptEnabled() {
+		t.Error("JavaScriptEnabled = true, want false")
+	}
+}
+
+func TestLoadRejectsBadYAML(t *testing.T) {
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"empty", "", "file is empty"},
+		{"syntax", "version: [", "yaml:"},
+		{"unknown field", minimalYAML + "timezone: UTC\n", "field timezone not found"},
+		{"unknown nested field", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  url: x"), "field url not found"},
+		{"duplicate key", minimalYAML + "name: again\n", "already defined"},
+		{"trailing document", minimalYAML + "---\nversion: 1\n", "more than one YAML document"},
+		{"trailing empty document", minimalYAML + "---\n", "more than one YAML document"},
+		{"trailing malformed document", minimalYAML + "---\n[\n", "yaml:"},
+		{"duration without unit", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  timeout: 15"), "missing unit"},
+		{"duration not a duration", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  timeout: soon"), "invalid duration"},
+		{"duration not a scalar", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  timeout: [1s]"), "cannot unmarshal"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writePackage(t, test.yaml))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("Load error = %v, want it to contain %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestLoadStaysInsidePackage(t *testing.T) {
+	outside := filepath.Join(writePackage(t, minimalYAML), fileName)
+	dir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, fileName)); err != nil {
+		t.Fatal(err)
+	}
+	for name, packageDir := range map[string]string{
+		"escaping symlink": dir,
+		"no config":        t.TempDir(),
+		"no package":       filepath.Join(dir, "missing"),
+	} {
+		if _, err := Load(packageDir); err == nil {
+			t.Errorf("%s: Load succeeded", name)
+		}
+	}
+}
+
+func TestExpandEnv(t *testing.T) {
+	env := map[string]string{"HOME_DIR": "/home/u", "_x1": "y", "EMPTY": "", "NESTED": "${_x1}"}
+	lookup := func(name string) (string, bool) {
+		value, ok := env[name]
+		return value, ok
+	}
+	for in, want := range map[string]string{
+		"":                  "",
+		"plain":             "plain",
+		"${HOME_DIR}/a":     "/home/u/a",
+		"a-${_x1}${_x1}-b":  "a-yy-b",
+		"[${EMPTY}]":        "[]",
+		"${NESTED}":         "${_x1}",
+		"$$":                "$",
+		"$${HOME_DIR}":      "${HOME_DIR}",
+		"$$${_x1}":          "$y",
+		"$HOME_DIR cost $5": "$HOME_DIR cost $5",
+		"trailing $":        "trailing $",
+	} {
+		got, err := ExpandEnv(in, lookup)
+		if err != nil || got != want {
+			t.Errorf("ExpandEnv(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"${UNSET}":     "UNSET is not set",
+		"${HOME_DIR":   "unterminated",
+		"${":           "unterminated",
+		"${}":          "invalid variable name",
+		"${1A}":        "invalid variable name",
+		"${A-B}":       "invalid variable name",
+		"${_x1:-none}": "invalid variable name",
+	} {
+		got, err := ExpandEnv(in, lookup)
+		if got != "" || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ExpandEnv(%q) = %q, %v; want error containing %q", in, got, err, want)
+		}
+	}
+}
