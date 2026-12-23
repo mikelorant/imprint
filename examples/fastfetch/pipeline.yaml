@@ -4,12 +4,11 @@ name: fastfetch
 source:
   type: exec
   command: fastfetch
-  args: ["--format", "json"]
+  args: ["--pipe"]
   timeout: 10s
 
 transform:
-  type: jq
-  file: transform.jq
+  type: text
 
 render:
   type: html

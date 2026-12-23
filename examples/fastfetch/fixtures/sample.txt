@@ -1,0 +1,17 @@
+         .---.          demo@workstation-01
+        /     \         -------------------
+       |  o o  |        OS: ExampleOS 15.0 (Horizon) arm64
+       |   ^   |        Host: ExampleBox Pro (Model X1)
+        \ --- /         Kernel: ExampleKernel 6.12.0
+       __|   |__        Uptime: 3 days, 14 hours, 22 mins
+      /  |   |  \       Packages: 142 (pkg)
+     /   |   |   \      Shell: zsh 5.9
+    |    |   |    |     Display: 2560x1440 @ 60 Hz
+    |    |___|    |     WM: ExampleWM
+     \           /      Terminal: example-term 1.0
+      \  _____  /       CPU: Example Silicon E2 (12) @ 4.00 GHz
+       \/     \/        GPU: Example Graphics 16 [Integrated]
+        |     |         Memory: 12.40 GiB / 32.00 GiB (39%)
+        |__|__|         Disk (/): 250.00 GiB / 500.00 GiB (50%) - ext4
+                        Battery: 84% [Discharging]
+                        Locale: en_US.UTF-8
