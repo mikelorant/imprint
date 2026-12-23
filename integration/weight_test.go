@@ -29,13 +29,13 @@ import (
 )
 
 const (
-	weightDir            = "../examples/weight"
-	weightInput          = weightDir + "/fixtures/input.json"
-	weightWithingsInput  = "fixtures/withings-input.json"
-	weightGeneratedAt    = "2026-12-23T14:00:00+11:00"
-	weightTimezone       = "Australia/Sydney"
-	weightGolden         = weightDir + "/fixtures/expected.png"
-	weightRenderTimeout  = 30 * time.Second
+	weightDir           = "../examples/weight"
+	weightInput         = weightDir + "/fixtures/input.json"
+	weightWithingsInput = "fixtures/withings-input.json"
+	weightGeneratedAt   = "2026-12-23T14:00:00+11:00"
+	weightTimezone      = "Australia/Sydney"
+	weightGolden        = weightDir + "/fixtures/expected.png"
+	weightRenderTimeout = 30 * time.Second
 )
 
 var (

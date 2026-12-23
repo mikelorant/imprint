@@ -15,18 +15,29 @@ sign-off still needs the user to approve the golden image.
 
 | Command | What it does |
 | --- | --- |
-| `task preview` | Renders the weight fixture to `bin/weight.png` |
+| `task preview` | Builds `bin/imprint` and renders the weight fixture to `bin/weight.png` |
 | `task test` | Runs the tests, including the golden image |
 | `task test:linux` | Runs them on linux/arm64 in Docker |
 | `task measure` | Records the figures below (arm64 Mac only) |
-| `task build` | Builds the binaries into `bin/` |
+| `task build` | Builds `bin/imprint` into `bin/` |
+
+Direct build and offline preview commands:
+
+```bash
+CGO_ENABLED=0 go build -tags webengine_nonet -o bin/imprint ./cmd/imprint
+./bin/imprint validate examples/weight
+TZ=Australia/Sydney ./bin/imprint preview examples/weight \
+  --fixture fixtures/withings-input.json \
+  --generated-at 2026-12-23T14:00:00+11:00 \
+  -o bin/weight.png
+```
 
 `task test:linux` needs the `golang:1.27-bookworm` image and a filled Go
 module cache already on the machine: it pulls nothing and has no network.
 
 The golden image is `examples/weight/fixtures/expected.png`. After a
 deliberate change, rewrite it with
-`go test -tags webengine_nonet ./cmd/spike -run TestWeightPreview -update`
+`go test -tags webengine_nonet ./integration -run TestWeightPreview -update`
 and review the image.
 
 ## Results

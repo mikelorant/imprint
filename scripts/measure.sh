@@ -42,33 +42,34 @@ wall_ms() {
 
 echo "== binary sizes (bytes)"
 for target in linux/amd64 linux/arm64 darwin/arm64; do
-  bin="$out/spike-${target/\//-}"
-  GOOS=${target%/*} GOARCH=${target#*/} go build -tags "$tags" -o "$bin" ./cmd/spike
+  bin="$out/imprint-${target/\//-}"
+  GOOS=${target%/*} GOARCH=${target#*/} go build -tags "$tags" -o "$bin" ./cmd/imprint
   GOOS=${target%/*} GOARCH=${target#*/} go build -tags "$tags" -trimpath \
-    -ldflags='-s -w' -o "$bin-stripped" ./cmd/spike
+    -ldflags='-s -w' -o "$bin-stripped" ./cmd/imprint
   echo "$target default=$(wc -c <"$bin" | tr -d ' ') stripped=$(wc -c <"$bin-stripped" | tr -d ' ')"
 done
 
-bin="$out/spike-darwin-arm64"
+bin="$out/imprint-darwin-arm64"
 if [[ $(uname -m) != arm64 ]]; then
   echo "measure.sh: timings expect an arm64 Mac" >&2
   exit 1
 fi
-render=("$bin" -dir examples/weight -data examples/weight/fixtures/input.json
-  -generated-at 2026-12-23T14:00:00+11:00 -timezone Australia/Sydney
-  -out "$out/weight.png")
+render=(env TZ=Australia/Sydney "$bin" preview examples/weight
+  --fixture fixtures/withings-input.json
+  --generated-at 2026-12-23T14:00:00+11:00
+  -o "$out/weight.png")
 
 # A copy under a new name has not been run or verified before.
-fresh="$out/spike-first-run"
+fresh="$out/imprint-first-run"
 rm -f "$fresh"
 cp "$bin" "$fresh"
 echo "== first run of a new binary, whole render (ms)"
-wall_ms "$fresh" "${render[@]:1}"
+wall_ms env TZ=Australia/Sydney "$fresh" "${render[@]:3}"
 
-wall_ms "$bin" -h >/dev/null # get this binary's own first run out of the way
+wall_ms "$bin" --help >/dev/null # get this binary's own first run out of the way
 
-echo "== process start only, no render: -h (ms)"
-for ((i = 0; i < runs; i++)); do wall_ms "$bin" -h; done | median
+echo "== process start only, no render: --help (ms)"
+for ((i = 0; i < runs; i++)); do wall_ms "$bin" --help; done | median
 echo
 
 echo "== cold process: start, render, encode, write (ms)"
@@ -87,6 +88,6 @@ echo
 # Each count is one render in the same process, so later ones may reuse caches.
 echo "== render only, in process (ms)"
 go test -tags "$tags" -run '^$' -bench '^BenchmarkWeightRender$' -benchtime 1x \
-  -count "$runs" ./cmd/spike |
+  -count "$runs" ./integration |
   awk '/^BenchmarkWeightRender/ { print $3 / 1e6 }' | median
 echo

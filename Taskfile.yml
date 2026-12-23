@@ -6,12 +6,11 @@ vars:
 
 tasks:
   build:
-    desc: Build pure-Go binaries into bin/
+    desc: Build pure-Go imprint binary into bin/
     env:
       CGO_ENABLED: "0"
     cmds:
       - go build -tags {{.TAGS}} -o bin/imprint ./cmd/imprint
-      - go build -tags {{.TAGS}} -o bin/spike ./cmd/spike
 
   test:
     desc: Run all tests
@@ -55,27 +54,26 @@ tasks:
 
   preview:
     desc: Render the weight fixture to bin/weight.png
+    deps: [build]
     env:
       CGO_ENABLED: "0"
+      TZ: Australia/Sydney
     cmds:
-      - mkdir -p bin
       - >-
-        go run -tags {{.TAGS}} ./cmd/spike -dir examples/weight
-        -data examples/weight/fixtures/input.json
-        -generated-at 2026-12-23T14:00:00+11:00 -timezone Australia/Sydney
-        -out bin/weight.png
+        ./bin/imprint preview examples/weight
+        --fixture fixtures/withings-input.json
+        --generated-at 2026-12-23T14:00:00+11:00
+        -o bin/weight.png
 
   render:
-    desc: Render a package (default the feature probe) to a PNG
+    desc: Render a package using a fixture to a PNG
+    deps: [build]
     vars:
-      DIR: '{{.DIR | default "bin/probe"}}'
-      HTML: '{{.HTML | default "index.html"}}'
+      DIR: '{{.DIR | default "examples/weight"}}'
+      FIXTURE: '{{.FIXTURE | default "fixtures/withings-input.json"}}'
       OUT: '{{.OUT | default "bin/render.png"}}'
     env:
       CGO_ENABLED: "0"
     cmds:
-      # The default package is the probe pages plus the shared Roboto fonts.
-      - mkdir -p bin/probe/assets "$(dirname '{{.OUT}}')"
-      - cp testdata/probe/* bin/probe/
-      - cp examples/weight/assets/*.ttf bin/probe/assets/
-      - go run -tags {{.TAGS}} ./cmd/spike -dir '{{.DIR}}' -html '{{.HTML}}' -out '{{.OUT}}' {{.CLI_ARGS}}
+      - mkdir -p "$(dirname '{{.OUT}}')"
+      - ./bin/imprint preview '{{.DIR}}' --fixture '{{.FIXTURE}}' -o '{{.OUT}}' {{.CLI_ARGS}}
