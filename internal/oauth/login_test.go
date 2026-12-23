@@ -14,8 +14,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/mikelorant/imprint/internal/tokenstore"
 )
 
 func freeLoopbackPort(t *testing.T) int {
@@ -36,7 +39,9 @@ func TestLoginLoopbackCallbackWithPKCEAndHardening(t *testing.T) {
 	var gotVerifier string
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
-			t.Fatalf("ParseForm: %v", err)
+			t.Errorf("ParseForm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if r.Form.Get("grant_type") != "authorization_code" {
 			t.Errorf("grant_type = %q", r.Form.Get("grant_type"))
@@ -181,7 +186,9 @@ func exerciseCallback(authURL, redirectURL string) error {
 func TestLoginManualPasteURLAndStateCheck(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
-			t.Fatalf("ParseForm: %v", err)
+			t.Errorf("ParseForm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if r.Form.Get("code") != "manual-code-ok" {
 			t.Errorf("code = %q, want manual-code-ok", r.Form.Get("code"))
@@ -264,4 +271,318 @@ func TestLoginTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
 	}
+}
+
+func TestLoginSavesRefreshTokenWhenContextCancelledAfterExchange(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "acc-cancel",
+			"refresh_token": "ref-saved-after-cancel",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	store := newTestStore(t, "login-cancel")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-cancel",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token",
+			RedirectURL:  "https://redirect.example.com/callback",
+			PKCE:         true,
+		},
+		Store:     store,
+		Transport: &cancelAfterReadTransport{base: tokenSrv.Client().Transport, cancel: cancel},
+	}
+
+	err := client.Login(ctx, LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Manual:    true,
+		Timeout:   5 * time.Second,
+		Input:     strings.NewReader("code-ok\n"),
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("expected context to be cancelled after token exchange")
+	}
+
+	saved, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	if saved.RefreshToken != "ref-saved-after-cancel" {
+		t.Fatalf("saved RefreshToken = %q, want ref-saved-after-cancel", saved.RefreshToken)
+	}
+}
+
+func TestLoginCallbackAccessDeniedRedactsSecrets(t *testing.T) {
+	port := freeLoopbackPort(t)
+	redirectURL := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
+
+	store := newTestStore(t, "login-denied")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-denied",
+			ClientID:     "cid-denied",
+			ClientSecret: "csec-denied-secret",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     "https://auth.example.com/token",
+			RedirectURL:  redirectURL,
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/measure",
+		Timeout:   5 * time.Second,
+		OpenURL: func(ctx context.Context, rawURL string) error {
+			parsed, err := url.Parse(rawURL)
+			if err != nil {
+				return err
+			}
+			state := parsed.Query().Get("state")
+			go func() {
+				hc := &http.Client{Timeout: 2 * time.Second}
+				defer hc.CloseIdleConnections()
+				cbURL := redirectURL + "?state=" + url.QueryEscape(state) +
+					"&error=access_denied&error_description=" + url.QueryEscape("denied csec-denied-secret")
+				if resp, err := hc.Get(cbURL); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			return nil
+		},
+	})
+	if err == nil {
+		t.Fatal("expected access_denied error")
+	}
+	if !strings.Contains(err.Error(), "access_denied") {
+		t.Fatalf("error %q missing access_denied", err.Error())
+	}
+	if strings.Contains(err.Error(), "csec-denied-secret") {
+		t.Fatalf("error %q leaked client_secret", err.Error())
+	}
+	if _, loadErr := store.Load(context.Background()); !errors.Is(loadErr, tokenstore.ErrNotFound) {
+		t.Fatalf("expected no saved record, got %v", loadErr)
+	}
+}
+
+func TestLoginStatusCheckFailureDoesNotSaveRecord(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": 503,
+			"body": map[string]any{
+				"access_token":  "acc-bad-status",
+				"refresh_token": "ref-bad-status",
+			},
+			"error": "service unavailable ref-bad-status",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	store := newTestStore(t, "login-status")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-status",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token",
+			RedirectURL:  "https://redirect.example.com/callback",
+			TokenRoot:    "body",
+			StatusCheck:  StatusExpectation{Field: "status", Value: int64(0)},
+			PKCE:         false,
+		},
+		Store: store,
+	}
+
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Manual:    true,
+		Timeout:   5 * time.Second,
+		Input:     strings.NewReader("code-status\n"),
+	})
+	if err == nil {
+		t.Fatal("expected status check error")
+	}
+	if strings.Contains(err.Error(), "ref-bad-status") {
+		t.Fatalf("error %q leaked refresh_token", err.Error())
+	}
+	if _, loadErr := store.Load(context.Background()); !errors.Is(loadErr, tokenstore.ErrNotFound) {
+		t.Fatalf("expected no saved record after status failure, got %v", loadErr)
+	}
+}
+
+func TestLoginWithoutPKCEOmitsChallengeAndPreservesScope(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Form.Get("code_verifier") != "" {
+			t.Errorf("code_verifier must be empty when PKCE is false, got %q", r.Form.Get("code_verifier"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "acc-nopkce",
+			"refresh_token": "ref-nopkce",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	store := newTestStore(t, "login-nopkce")
+	const wantScope = "user.info,user.metrics"
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-nopkce",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token",
+			RedirectURL:  "https://redirect.example.com/callback",
+			Scope:        wantScope,
+			PKCE:         false,
+		},
+		Store: store,
+	}
+
+	var out bytes.Buffer
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Manual:    true,
+		Timeout:   5 * time.Second,
+		Input:     strings.NewReader("code-nopkce\n"),
+		Output:    &out,
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+
+	var authURL string
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "Authorize:") {
+			authURL = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "Authorize:"))
+		}
+	}
+	parsed, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse auth URL %q: %v", authURL, err)
+	}
+	q := parsed.Query()
+	if q.Has("code_challenge") || q.Has("code_challenge_method") {
+		t.Fatalf("PKCE query parameters must be omitted when PKCE is false: %q", parsed.RawQuery)
+	}
+	if gotScope := q.Get("scope"); gotScope != wantScope {
+		t.Fatalf("scope = %q, want %q", gotScope, wantScope)
+	}
+}
+
+func TestLoginManualRejectsOversizedPaste(t *testing.T) {
+	store := newTestStore(t, "login-oversize")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-oversize",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     "https://auth.example.com/token",
+			RedirectURL:  "https://redirect.example.com/callback",
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	oversized := strings.Repeat("a", maxPasteLine+10) + "\n"
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Manual:    true,
+		Timeout:   2 * time.Second,
+		Input:     strings.NewReader(oversized),
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeds size limit") {
+		t.Fatalf("expected size limit error, got %v", err)
+	}
+}
+
+func TestLoginLoopbackBadPasteWarnsAndAcceptsCallback(t *testing.T) {
+	port := freeLoopbackPort(t)
+	redirectURL := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "acc-loopback-ok",
+			"refresh_token": "ref-loopback-ok",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	store := newTestStore(t, "login-badpaste")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "login-badpaste",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token",
+			RedirectURL:  redirectURL,
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	var mu sync.Mutex
+	var out bytes.Buffer
+	syncOut := &lockedWriter{mu: &mu, w: &out}
+
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Timeout:   5 * time.Second,
+		Input:     strings.NewReader("https://redirect.example.com/callback?state=wrong&code=bad\n"),
+		Output:    syncOut,
+		OpenURL: func(ctx context.Context, rawURL string) error {
+			parsed, err := url.Parse(rawURL)
+			if err != nil {
+				return err
+			}
+			state := parsed.Query().Get("state")
+			go func() {
+				hc := &http.Client{Timeout: 2 * time.Second}
+				defer hc.CloseIdleConnections()
+				cbURL := redirectURL + "?state=" + url.QueryEscape(state) + "&code=good-cb-code"
+				if resp, err := hc.Get(cbURL); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	saved, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	if saved.RefreshToken != "ref-loopback-ok" {
+		t.Fatalf("saved RefreshToken = %q, want ref-loopback-ok", saved.RefreshToken)
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

@@ -2,12 +2,16 @@ package oauth
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,7 +40,9 @@ func TestAuthorizeSetsBearerAndRotatesRefreshToken(t *testing.T) {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
 		if err := r.ParseForm(); err != nil {
-			t.Fatalf("ParseForm: %v", err)
+			t.Errorf("ParseForm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
 		}
 		if r.Form.Get("action") != "requesttoken" {
 			t.Errorf("action = %q, want requesttoken", r.Form.Get("action"))
@@ -123,7 +129,9 @@ func TestTokenBasicAuthEscapingAndNoRefreshRotation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
 		if !ok {
-			t.Fatal("expected HTTP Basic auth header")
+			t.Errorf("expected HTTP Basic auth header")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
 		if user != url.QueryEscape("client id+1") || pass != url.QueryEscape("sec:ret/1") {
 			t.Errorf("basic auth = (%q, %q), want RFC 6749 escaped values", user, pass)
@@ -428,5 +436,320 @@ func TestValidateConfigRejectsUnsafeCombinations(t *testing.T) {
 				t.Fatalf("expected New to reject %s", tc.name)
 			}
 		})
+	}
+}
+
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+type cancelAfterReadTransport struct {
+	base   http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (rt *cancelAfterReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: rt.cancel}
+	return resp, nil
+}
+
+func TestTokenSavesRotatedRefreshTokenWhenContextCancelledAfterExchange(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "access-after-cancel",
+			"refresh_token": "refresh-rotated-after-cancel",
+		})
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, "cancel-rotate")
+	tokenURL := srv.URL + "/token"
+	if err := store.Save(context.Background(), tokenstore.Record{
+		RefreshToken: "refresh-initial",
+		APIOrigin:    "https://api.example.com",
+		TokenURL:     tokenURL,
+	}); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	client := &OAuth2{
+		Config: Config{
+			Name:         "cancel-rotate",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenURL,
+			PKCE:         true,
+		},
+		Store:     store,
+		Transport: &cancelAfterReadTransport{base: srv.Client().Transport, cancel: cancel},
+	}
+
+	tok, err := client.Token(ctx, "https://api.example.com/data")
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("expected context to be cancelled after exchange")
+	}
+	if tok != "access-after-cancel" {
+		t.Fatalf("Token = %q, want access-after-cancel", tok)
+	}
+
+	saved, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	if saved.RefreshToken != "refresh-rotated-after-cancel" {
+		t.Fatalf("saved RefreshToken = %q, want refresh-rotated-after-cancel", saved.RefreshToken)
+	}
+}
+
+func TestTokenRedactsStatusValueAndEncodedSecrets(t *testing.T) {
+	const (
+		clientID     = "cid<id>&1/2"
+		clientSecret = "sec<ret>&a/b\"c"
+		refreshTok   = "ref<tok>&x/y\"z"
+		accessTok    = "acc<tok>&m/n\"p"
+	)
+	basicCreds := base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(clientID) + ":" + url.QueryEscape(clientSecret)))
+
+	mustJSONEscape := func(s string) string {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		return string(b[1 : len(b)-1])
+	}
+	slashEscape := func(s string) string {
+		return strings.ReplaceAll(mustJSONEscape(s), "/", `\/`)
+	}
+
+	tests := []struct {
+		name        string
+		clientAuth  ClientAuthMethod
+		statusCheck StatusExpectation
+		handler     http.HandlerFunc
+		wantSubstr  string
+		forbid      []string
+	}{
+		{
+			name:        "string status value echoes refresh and client secret",
+			clientAuth:  ClientAuthBody,
+			statusCheck: StatusExpectation{Field: "status", Value: "ok"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"status":       "bad " + refreshTok + " " + clientSecret + " " + accessTok,
+					"access_token": accessTok,
+				})
+			},
+			wantSubstr: "[redacted]",
+			forbid:     []string{refreshTok, clientSecret, accessTok},
+		},
+		{
+			name:       "http 500 JSON-escaped and slash-escaped echoes",
+			clientAuth: ClientAuthBody,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprintf(w, `{"msg":"%s %s %s"}`, mustJSONEscape(clientSecret), slashEscape(refreshTok), url.QueryEscape(clientSecret))
+			},
+			wantSubstr: "[redacted]",
+			forbid: []string{
+				mustJSONEscape(clientSecret),
+				slashEscape(refreshTok),
+				url.QueryEscape(clientSecret),
+				clientSecret,
+				refreshTok,
+			},
+		},
+		{
+			name:        "http 200 error echoes JSON-escaped and URL-encoded returned tokens",
+			clientAuth:  ClientAuthBody,
+			statusCheck: StatusExpectation{Field: "status", Value: int64(0)},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"status":        500,
+					"access_token":  accessTok,
+					"refresh_token": refreshTok,
+					"error":         "fail " + mustJSONEscape(accessTok) + " " + url.PathEscape(refreshTok) + " " + slashEscape(accessTok),
+				})
+			},
+			wantSubstr: "[redacted]",
+			forbid: []string{
+				accessTok,
+				refreshTok,
+				mustJSONEscape(accessTok),
+				url.PathEscape(refreshTok),
+				slashEscape(accessTok),
+			},
+		},
+		{
+			name:       "http 401 echoes bare basic auth credentials",
+			clientAuth: ClientAuthBasic,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = fmt.Fprintf(w, "invalid credentials %s", basicCreds)
+			},
+			wantSubstr: "[redacted]",
+			forbid:     []string{basicCreds, clientSecret},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.handler)
+			defer srv.Close()
+
+			store := newTestStore(t, "redact-encoded")
+			tokenURL := srv.URL + "/token"
+			if err := store.Save(context.Background(), tokenstore.Record{
+				RefreshToken: refreshTok,
+				APIOrigin:    "https://api.example.com",
+				TokenURL:     tokenURL,
+			}); err != nil {
+				t.Fatalf("store.Save: %v", err)
+			}
+
+			client := &OAuth2{
+				Config: Config{
+					Name:         "redact-encoded",
+					ClientID:     clientID,
+					ClientSecret: clientSecret,
+					AuthorizeURL: "https://auth.example.com/authorize",
+					TokenURL:     tokenURL,
+					ClientAuth:   tc.clientAuth,
+					StatusCheck:  tc.statusCheck,
+					PKCE:         true,
+				},
+				Store: store,
+			}
+
+			_, err := client.Token(context.Background(), "https://api.example.com/data")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.wantSubstr) {
+				t.Errorf("error %q does not contain %q", msg, tc.wantSubstr)
+			}
+			for _, secret := range tc.forbid {
+				if strings.Contains(msg, secret) {
+					t.Errorf("error %q leaked %q", msg, secret)
+				}
+			}
+		})
+	}
+}
+
+func TestConcurrentTokenRefreshPreservesRotatedTokens(t *testing.T) {
+	var mu sync.Mutex
+	current := "rt-0"
+	gen := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		got := r.Form.Get("refresh_token")
+
+		mu.Lock()
+		if got != current {
+			want := current
+			mu.Unlock()
+			t.Errorf("stale refresh_token = %q, want %q", got, want)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		gen++
+		next := fmt.Sprintf("rt-%d", gen)
+		current = next
+		access := fmt.Sprintf("at-%d", gen)
+		mu.Unlock()
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  access,
+			"refresh_token": next,
+		})
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, "concurrent")
+	tokenURL := srv.URL + "/token"
+	if err := store.Save(context.Background(), tokenstore.Record{
+		RefreshToken: "rt-0",
+		APIOrigin:    "https://api.example.com",
+		TokenURL:     tokenURL,
+	}); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+
+	client := &OAuth2{
+		Config: Config{
+			Name:         "concurrent",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenURL,
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.example.com/data", nil)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if i%2 == 0 {
+				errs <- client.Authorize(context.Background(), req)
+				return
+			}
+			_, err = client.Token(context.Background(), "https://api.example.com/data")
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent refresh error: %v", err)
+		}
+	}
+
+	saved, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	want := fmt.Sprintf("rt-%d", workers)
+	if saved.RefreshToken != want {
+		t.Fatalf("saved RefreshToken = %q, want %q", saved.RefreshToken, want)
 	}
 }
