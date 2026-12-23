@@ -87,9 +87,22 @@ func (r Record) CheckEndpoint(apiOrigin, tokenURL string) error {
 		return fmt.Errorf("tokenstore: requested token URL: %w", err)
 	}
 	if storedTokenURL != wantTokenURL {
-		return fmt.Errorf("%w: got %q, approved %q", ErrTokenURLMismatch, wantTokenURL, storedTokenURL)
+		wantOrigin, wantErr := tokenURLOrigin(wantTokenURL)
+		storedOrigin, storedErr := tokenURLOrigin(storedTokenURL)
+		if wantErr == nil && storedErr == nil && wantOrigin != storedOrigin {
+			return fmt.Errorf("%w: got origin %q, approved origin %q", ErrTokenURLMismatch, wantOrigin, storedOrigin)
+		}
+		return ErrTokenURLMismatch
 	}
 	return nil
+}
+
+func tokenURLOrigin(raw string) (string, error) {
+	u, err := parseEndpointURL(raw)
+	if err != nil {
+		return "", err
+	}
+	return formatOrigin(u), nil
 }
 
 // NormalizeOrigin parses raw as an http or https origin and returns its

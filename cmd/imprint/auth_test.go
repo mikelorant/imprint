@@ -106,6 +106,18 @@ encode:
 	}
 }
 
+func TestAuthLoginRejectsNegativeTimeout(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	code := execute(context.Background(), []string{"auth", "login", "--timeout", "-1s", t.TempDir()}, strings.NewReader(""), &stdout, &stderr)
+	if code != exitError {
+		t.Fatalf("exit = %d, want %d", code, exitError)
+	}
+	if !strings.Contains(stderr.String(), "negative") {
+		t.Fatalf("stderr = %q, want message about negative timeout", stderr.String())
+	}
+}
+
 func TestAuthLoginManualThenFetch(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 

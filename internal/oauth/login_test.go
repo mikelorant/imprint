@@ -663,3 +663,106 @@ func TestLoginDefaultOpenerCallsStub(t *testing.T) {
 		t.Fatalf("default opener URL = %q, want authorize URL", gotURL)
 	}
 }
+
+func TestLoginRedactsTokenURLQueryInOutput(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "acc-q",
+			"refresh_token": "ref-q",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	var out bytes.Buffer
+	store := newTestStore(t, "redact-token-query")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "redact-token-query",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token?key=TOKEN_URL_SECRET_QUERY_VALUE_42",
+			RedirectURL:  "https://redirect.example.com/callback",
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		NoBrowser: true,
+		Manual:    true,
+		Timeout:   2 * time.Second,
+		Input:     strings.NewReader("code-q\n"),
+		Output:    &out,
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if strings.Contains(out.String(), "TOKEN_URL_SECRET_QUERY_VALUE_42") {
+		t.Fatalf("login output leaked token_url query: %s", out.String())
+	}
+	if !strings.Contains(out.String(), tokenSrv.URL+"/token") {
+		t.Fatalf("login output missing token_url path: %s", out.String())
+	}
+}
+
+func TestCallbackHandlerRejectsDuplicateParams(t *testing.T) {
+	const expectedState = "expected-state-123"
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"duplicate state", "state=" + expectedState + "&state=other&code=abc"},
+		{"duplicate code", "state=" + expectedState + "&code=abc&code=def"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			delivered := false
+			h := callbackHandler("/callback", expectedState, newSecretCollector(), func(string, error) {
+				delivered = true
+			})
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9876/callback?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			}
+			if delivered {
+				t.Fatal("callback delivered result for duplicate query params")
+			}
+		})
+	}
+}
+
+func TestParsePastedInputSchemelessAndDuplicates(t *testing.T) {
+	const expectedState = "expected-state-xyz"
+	for _, tc := range []struct {
+		name    string
+		input   string
+		wantErr bool
+		want    string
+	}{
+		{"schemeless bad state", "127.0.0.1:9876/callback?code=abc&state=wrong", true, ""},
+		{"schemeless missing state", "127.0.0.1:9876/callback?code=abc", true, ""},
+		{"schemeless valid state", "127.0.0.1:9876/callback?code=abc&state=" + expectedState, false, "abc"},
+		{"duplicate state with scheme", "http://127.0.0.1:9876/callback?code=abc&state=" + expectedState + "&state=other", true, ""},
+		{"duplicate code with scheme", "http://127.0.0.1:9876/callback?code=abc&code=def&state=" + expectedState, true, ""},
+		{"raw code", "plain-auth-code", false, "plain-auth-code"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parsePastedInput(tc.input, expectedState, newSecretCollector())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parsePastedInput(%q) = %q, want error", tc.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parsePastedInput(%q) error = %v", tc.input, err)
+			}
+			if got != tc.want {
+				t.Fatalf("parsePastedInput(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}

@@ -157,7 +157,7 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 
 	outPrintf("Authorizing OAuth 2.0 login:\n")
 	outPrintf("  API origin: %s\n", origin)
-	outPrintf("  Token URL:  %s\n", cfg.tokenURL)
+	outPrintf("  Token URL:  %s\n", displayTokenURL(cfg.tokenURL))
 	outPrintf("  Authorize:  %s\n", authorizeURL)
 
 	if !opts.NoBrowser && !opts.Manual {
@@ -323,14 +323,14 @@ func callbackHandler(callbackPath, expectedState string, secrets *secretCollecto
 			return
 		}
 		q := r.URL.Query()
-		gotState := q.Get("state")
-		if subtle.ConstantTimeCompare([]byte(gotState), []byte(expectedState)) != 1 {
+		states := q["state"]
+		if len(states) != 1 || subtle.ConstantTimeCompare([]byte(states[0]), []byte(expectedState)) != 1 {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, "Invalid authorization state.\n")
 			return
 		}
 		if errCode := q.Get("error"); errCode != "" {
-			secrets.addEncoded(1, q.Get("code"))
+			secrets.addEncoded(1, q["code"]...)
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, "Authorization denied. You may close this tab.\n")
 			msg := fmt.Sprintf("oauth: authorization failed: %s", excerpt(errCode, secrets.list(), false))
@@ -340,12 +340,19 @@ func callbackHandler(callbackPath, expectedState string, secrets *secretCollecto
 			deliver("", errors.New(msg))
 			return
 		}
-		code := q.Get("code")
-		if code == "" {
+		codes := q["code"]
+		if len(codes) > 1 {
+			secrets.addEncoded(1, codes...)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, "Invalid authorization code.\n")
+			return
+		}
+		if len(codes) == 0 || codes[0] == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, "Missing authorization code.\n")
 			return
 		}
+		code := codes[0]
 		secrets.addEncoded(1, code)
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "Authorization received. You may close this tab.\n")
@@ -404,18 +411,33 @@ func readBoundedLine(r *bufio.Reader, limit int) (string, error) {
 	}
 }
 
+func displayTokenURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
+}
+
 func parsePastedInput(raw, expectedState string, secrets *secretCollector) (string, error) {
-	if strings.Contains(raw, "://") {
-		u, err := url.Parse(raw)
+	rawURL := raw
+	isURL := strings.Contains(raw, "://")
+	if !isURL && strings.Contains(raw, "?") {
+		rawURL = "http://" + raw
+		isURL = true
+	}
+	if isURL {
+		u, err := url.Parse(rawURL)
 		if err != nil {
 			return "", errors.New("oauth: pasted callback URL could not be parsed")
 		}
 		q := u.Query()
-		if code := q.Get("code"); code != "" {
-			secrets.addEncoded(1, code)
-		}
-		gotState := q.Get("state")
-		if subtle.ConstantTimeCompare([]byte(gotState), []byte(expectedState)) != 1 {
+		secrets.addEncoded(1, q["code"]...)
+		states := q["state"]
+		if len(states) != 1 || subtle.ConstantTimeCompare([]byte(states[0]), []byte(expectedState)) != 1 {
 			return "", errors.New("oauth: pasted callback URL has invalid state")
 		}
 		if errCode := q.Get("error"); errCode != "" {
@@ -425,11 +447,14 @@ func parsePastedInput(raw, expectedState string, secrets *secretCollector) (stri
 			}
 			return "", errors.New(msg)
 		}
-		code := q.Get("code")
-		if code == "" {
+		codes := q["code"]
+		if len(codes) > 1 {
+			return "", errors.New("oauth: pasted callback URL has duplicate code")
+		}
+		if len(codes) == 0 || codes[0] == "" {
 			return "", errors.New("oauth: pasted callback URL is missing code")
 		}
-		return code, nil
+		return codes[0], nil
 	}
 	secrets.addEncoded(1, raw)
 	return raw, nil

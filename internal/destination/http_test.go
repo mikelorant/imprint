@@ -389,3 +389,41 @@ func TestHTTPDeliverHonoursContextAndTimeout(t *testing.T) {
 		t.Errorf("sent a request after cancellation")
 	}
 }
+
+func TestHTTPDeliverRedactsEscapedURLSecrets(t *testing.T) {
+	const (
+		segSecret   = "bar-secret-999"
+		querySecret = "qval/secret-888"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		escapedQuery := url.QueryEscape(querySecret)
+		slashEscaped := `foo\/` + segSecret
+		jsonSlash := `qval\/secret-888`
+		_, _ = fmt.Fprintf(w, `{"error":"bad tok %s and %s and %s"}`, slashEscaped, escapedQuery, jsonSlash)
+	}))
+	defer server.Close()
+
+	target := server.URL + "/foo/" + segSecret + "?k=" + url.QueryEscape(querySecret)
+	err := HTTP{URL: target}.Deliver(context.Background(), artifact)
+	if err == nil {
+		t.Fatal("Deliver succeeded, want error")
+	}
+	for _, secret := range []string{segSecret, querySecret, url.QueryEscape(querySecret), `foo\/` + segSecret, `qval\/secret-888`} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error leaked %q: %v", secret, err)
+		}
+	}
+}
+
+func TestHTTPDeliverRedactsCollapsedWhitespaceSecrets(t *testing.T) {
+	secret := "my  super\tsecret  token"
+	got := excerpt("invalid value: my super secret token", []string{secret}, false)
+	if strings.Contains(got, "my") || strings.Contains(got, "super") || strings.Contains(got, "token") {
+		t.Fatalf("excerpt leaked whitespace-collapsed secret: %q", got)
+	}
+	if !strings.Contains(got, "[redacted]") {
+		t.Fatalf("excerpt missing [redacted]: %q", got)
+	}
+}

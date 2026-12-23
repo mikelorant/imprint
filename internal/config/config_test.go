@@ -1063,3 +1063,37 @@ func TestAuthExpand(t *testing.T) {
 		}
 	})
 }
+
+func TestAuthReservedParamsCaseInsensitive(t *testing.T) {
+	base := AuthConfig{
+		Type:         "oauth2",
+		Name:         "svc",
+		ClientID:     "cid",
+		ClientSecret: "csec",
+		AuthorizeURL: "https://auth.example.invalid/authorize",
+		TokenURL:     "https://token.example.invalid/token",
+		RedirectURL:  "http://127.0.0.1:9876/callback",
+		ClientAuth:   "basic",
+	}
+
+	auth := base
+	auth.AuthorizeParams = map[string]string{"CLIENT_ID": "override"}
+	if err := auth.validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("authorize_params CLIENT_ID err = %v, want reserved error", err)
+	}
+
+	tok := base
+	tok.TokenParams = map[string]string{"Grant_Type": "override"}
+	if err := tok.validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("token_params Grant_Type err = %v, want reserved error", err)
+	}
+}
+
+func TestIsLoopbackHostRejectsIPv4MappedIPv6(t *testing.T) {
+	if isLoopbackHost("::ffff:127.0.0.1") {
+		t.Fatal("isLoopbackHost accepted ::ffff:127.0.0.1")
+	}
+	if !isLoopbackHost("127.0.0.1") || !isLoopbackHost("::1") || !isLoopbackHost("localhost") {
+		t.Fatal("isLoopbackHost rejected valid loopback host")
+	}
+}

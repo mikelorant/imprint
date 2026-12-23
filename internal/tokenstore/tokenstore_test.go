@@ -185,6 +185,30 @@ func TestEndpointNormalizationAndCheck(t *testing.T) {
 		t.Fatalf("different token URL: err = %v, want ErrTokenURLMismatch", err)
 	}
 
+	secretRec := Record{
+		RefreshToken: testSecret,
+		APIOrigin:    testOrigin,
+		TokenURL:     "https://auth.example.com/tok/STORED_SECRET_PATH?key=STORED_SECRET_QUERY",
+	}
+	err = secretRec.CheckEndpoint(testOrigin, "https://evil.example.com/tok/WANT_SECRET_PATH?key=WANT_SECRET_QUERY")
+	if !errors.Is(err, ErrTokenURLMismatch) {
+		t.Fatalf("different token origin: err = %v, want ErrTokenURLMismatch", err)
+	}
+	for _, secret := range []string{"STORED_SECRET_PATH", "STORED_SECRET_QUERY", "WANT_SECRET_PATH", "WANT_SECRET_QUERY"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("CheckEndpoint error leaked %q: %v", secret, err)
+		}
+	}
+	err = secretRec.CheckEndpoint(testOrigin, "https://auth.example.com/tok/OTHER_SECRET_PATH?key=OTHER_SECRET_QUERY")
+	if !errors.Is(err, ErrTokenURLMismatch) {
+		t.Fatalf("same origin different token path/query: err = %v, want ErrTokenURLMismatch", err)
+	}
+	for _, secret := range []string{"STORED_SECRET_PATH", "STORED_SECRET_QUERY", "OTHER_SECRET_PATH", "OTHER_SECRET_QUERY"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("CheckEndpoint error leaked %q: %v", secret, err)
+		}
+	}
+
 	badOrigins := []string{
 		"",
 		"https://.",

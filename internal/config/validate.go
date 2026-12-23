@@ -366,12 +366,12 @@ func (a AuthConfig) validate() error {
 		return errors.New("token_status_ok: requires token_status_field")
 	}
 	for key := range a.AuthorizeParams {
-		if reservedAuthorizeParams[key] {
+		if reservedAuthorizeParams[strings.ToLower(key)] {
 			return fmt.Errorf("authorize_params: %q is reserved", key)
 		}
 	}
 	for key := range a.TokenParams {
-		if reservedTokenParams[key] {
+		if reservedTokenParams[strings.ToLower(key)] {
 			return fmt.Errorf("token_params: %q is reserved", key)
 		}
 	}
@@ -631,7 +631,7 @@ func isLoopbackHost(host string) bool {
 		return true
 	}
 	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.IsLoopback() && addr.Zone() == ""
+	return err == nil && addr.IsLoopback() && addr.Zone() == "" && !addr.Is4In6()
 }
 
 // validatePackagePath accepts a slash-separated path to a file that stays inside

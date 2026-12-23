@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -142,27 +143,46 @@ func statusError(resp *http.Response, secrets []string) error {
 // urlSecrets lists the forms of the URL and its parts that a server or an error
 // might repeat, longest first. It always holds at least rawURL.
 func urlSecrets(rawURL string, target *url.URL) []string {
-	secrets := []string{rawURL, target.String()}
+	seen := make(map[string]struct{})
+	var secrets []string
 	add := func(minLength int, values ...string) {
+		if minLength < 1 {
+			minLength = 1
+		}
 		for _, value := range values {
-			if len(value) >= minLength {
-				secrets = append(secrets, value)
+			if len(value) < minLength {
+				continue
+			}
+			if _, ok := seen[value]; ok {
+				continue
+			}
+			seen[value] = struct{}{}
+			secrets = append(secrets, value)
+		}
+	}
+	addEncoded := func(minLength int, values ...string) {
+		for _, value := range values {
+			add(minLength, value, url.QueryEscape(value), url.PathEscape(value), strings.ReplaceAll(value, "/", `\/`))
+			if encoded, err := json.Marshal(value); err == nil && len(encoded) >= 2 {
+				escaped := string(encoded[1 : len(encoded)-1])
+				add(minLength, escaped, strings.ReplaceAll(escaped, "/", `\/`))
 			}
 		}
 	}
-	add(2, target.RequestURI(), target.Path, target.EscapedPath())
+	addEncoded(1, rawURL, target.String())
+	addEncoded(2, target.RequestURI(), target.Path, target.EscapedPath())
 	segments := append(strings.Split(target.Path, "/"), strings.Split(target.EscapedPath(), "/")...)
-	add(httpMinSecretSegment, slices.DeleteFunc(segments, func(segment string) bool {
+	addEncoded(httpMinSecretSegment, slices.DeleteFunc(segments, func(segment string) bool {
 		return slices.Contains(httpPublicSegments, segment)
 	})...)
-	add(1, target.RawQuery, target.Fragment)
+	addEncoded(1, target.RawQuery, target.Fragment)
 	for _, values := range target.Query() {
-		add(httpMinSecretSegment, values...)
+		addEncoded(httpMinSecretSegment, values...)
 	}
 	if target.User != nil {
 		password, _ := target.User.Password()
-		add(1, target.User.String(), password)
-		add(httpMinSecretSegment, target.User.Username())
+		addEncoded(1, target.User.String(), password)
+		addEncoded(httpMinSecretSegment, target.User.Username())
 	}
 	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	return secrets
@@ -173,22 +193,19 @@ func urlSecrets(rawURL string, target *url.URL) []string {
 // httpExcerptLimit bytes. When cut says text lost its end, a trailing start of
 // a secret is dropped too.
 func excerpt(text string, secrets []string, cut bool) string {
-	text = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) {
-			return ' '
-		}
-		return r
-	}, strings.ToValidUTF8(text, "?"))
-	text = strings.Join(strings.Fields(text), " ")
+	text = collapseWhitespace(text)
 
-	patterns := make([]string, len(secrets))
-	for i, secret := range secrets {
-		patterns[i] = regexp.QuoteMeta(strings.ToValidUTF8(secret, "?"))
-	}
-	// Redaction precedes the cut, which could otherwise leave part of a secret.
-	text = regexp.MustCompile("(?i)"+strings.Join(patterns, "|")).ReplaceAllLiteralString(text, "[redacted]")
-	if cut {
-		text = trimPartialSecret(text, secrets)
+	normSecrets := normalizeSecrets(secrets)
+	if len(normSecrets) > 0 {
+		patterns := make([]string, len(normSecrets))
+		for i, secret := range normSecrets {
+			patterns[i] = regexp.QuoteMeta(secret)
+		}
+		// Redaction precedes the cut, which could otherwise leave part of a secret.
+		text = regexp.MustCompile("(?i)"+strings.Join(patterns, "|")).ReplaceAllLiteralString(text, "[redacted]")
+		if cut {
+			text = trimPartialSecret(text, normSecrets)
+		}
 	}
 
 	if len(text) <= httpExcerptLimit {
@@ -199,6 +216,34 @@ func excerpt(text string, secrets []string, cut bool) string {
 		end--
 	}
 	return text[:end] + "..."
+}
+
+func collapseWhitespace(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func normalizeSecrets(secrets []string) []string {
+	seen := make(map[string]struct{}, len(secrets))
+	out := make([]string, 0, len(secrets))
+	for _, secret := range secrets {
+		norm := collapseWhitespace(secret)
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return out
 }
 
 // trimPartialSecret drops the longest end of text that begins one of secrets, in

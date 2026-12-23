@@ -768,3 +768,25 @@ func TestHTTPFetchClearsGetBodyAfterAuthorize(t *testing.T) {
 		t.Errorf("requests = %d, want 1 (no replay)", n)
 	}
 }
+
+func TestHTTPFetchRedactsCollapsedWhitespaceSecrets(t *testing.T) {
+	const secretVal = "my  super\tsecret  token"
+	src := newHTTPSource(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "invalid value: my super secret token")
+	})
+	src.JSON = map[string]any{"val": secretVal}
+
+	_, err := src.Fetch(context.Background())
+	if err == nil {
+		t.Fatal("Fetch succeeded, want error")
+	}
+	for _, part := range []string{"my super", "super secret", "secret token"} {
+		if strings.Contains(err.Error(), part) {
+			t.Errorf("error leaked %q: %v", part, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "[redacted]") {
+		t.Errorf("error missing [redacted]: %v", err)
+	}
+}

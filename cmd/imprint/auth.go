@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -28,6 +29,9 @@ func newAuthLoginCmd(env *cliEnv) *cobra.Command {
 		Short: "Authenticate a content package's OAuth 2.0 HTTP source",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if timeout < 0 {
+				return errors.New("timeout must not be negative")
+			}
 			return pipeline.AuthLogin(cmd.Context(), pipeline.AuthLoginOptions{
 				PackageDir: args[0],
 				NoBrowser:  noBrowser,

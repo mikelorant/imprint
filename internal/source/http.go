@@ -399,23 +399,18 @@ func (s *secretCollector) list() []string {
 // httpExcerptLimit bytes. When cut says text lost its end, a trailing start of
 // a secret is dropped too.
 func excerpt(text string, secrets []string, cut bool) string {
-	text = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) {
-			return ' '
-		}
-		return r
-	}, strings.ToValidUTF8(text, "?"))
-	text = strings.Join(strings.Fields(text), " ")
+	text = collapseWhitespace(text)
 
-	if len(secrets) > 0 {
-		patterns := make([]string, len(secrets))
-		for i, secret := range secrets {
-			patterns[i] = regexp.QuoteMeta(strings.ToValidUTF8(secret, "?"))
+	normSecrets := normalizeSecrets(secrets)
+	if len(normSecrets) > 0 {
+		patterns := make([]string, len(normSecrets))
+		for i, secret := range normSecrets {
+			patterns[i] = regexp.QuoteMeta(secret)
 		}
 		// Redaction precedes the cut, which could otherwise leave part of a secret.
 		text = regexp.MustCompile("(?i)"+strings.Join(patterns, "|")).ReplaceAllLiteralString(text, "[redacted]")
 		if cut {
-			text = trimPartialSecret(text, secrets)
+			text = trimPartialSecret(text, normSecrets)
 		}
 	}
 
@@ -427,6 +422,34 @@ func excerpt(text string, secrets []string, cut bool) string {
 		end--
 	}
 	return text[:end] + "..."
+}
+
+func collapseWhitespace(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func normalizeSecrets(secrets []string) []string {
+	seen := make(map[string]struct{}, len(secrets))
+	out := make([]string, 0, len(secrets))
+	for _, secret := range secrets {
+		norm := collapseWhitespace(secret)
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return out
 }
 
 // trimPartialSecret drops the longest end of text that begins one of secrets, in
