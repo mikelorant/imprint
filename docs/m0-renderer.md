@@ -62,8 +62,8 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 65 pass, 22 skip; golden image identical |
-| linux/arm64 | 65 pass, 20 skip and an identical golden image, before the last two probe cases were added |
+| darwin/arm64 | 323 pass, 22 skip; golden image identical |
+| linux/arm64 | 323 pass, 22 skip; golden image identical |
 | linux/amd64 | Built only, not run |
 
 Ten skips are the engine findings for ES modules, stylesheet-relative font
@@ -75,8 +75,9 @@ failures that go undetected (below).
 ### Comparison with the legacy renderer
 
 `expected-legacy.png` is the legacy Go renderer run on the same fixture,
-clock and timezone. 1203 of 384,000 pixels differ from the spike's image,
-all in text, from glyph antialiasing. The 64 differing pixels inside the
+clock and timezone. 1602 of 384,000 pixels differ from the spike's image,
+all in text, from glyph antialiasing and from "December", which the spike
+moves 6px right, clear of "November". The 64 differing pixels inside the
 plot rectangle are all in the two endpoint labels; axes, gridlines, series,
 stipple and month boundaries are identical.
 
@@ -147,8 +148,8 @@ on:
 - the whole render deadline, or an output of the wrong size.
 
 Console output never fails the run, `console.error` and caught exceptions
-included. The weight chart's "need at least two readings" is one such line, so
-it still renders.
+included. A script that must stop the run throws instead, as the weight chart
+does with fewer than two usable readings.
 
 The rules are strict in three ways a package author may not expect. A missing
 font fails the run even if no text uses it or a later `src` in the same rule
@@ -215,9 +216,9 @@ for a CLI that renders once and exits, but not for a long-running process.
 - Script errors and missing assets fail the run; no image is written.
 - Treat packages as trusted code. This is not a sandbox. The source-map file
   read is a known security issue, accepted for now as the app is internal.
-- The chart's history window defaults to the range of the data, and the
-  timezone comes from the terminal environment. Both are being implemented
-  separately from this document's renderer changes.
+- The chart's history window defaults to the range of the data. A package can
+  narrow it with `data-history-months` on the `#chart` element.
+- Dates use `-timezone`, else `TZ`, else the system zone.
 - Quantise to the four shades without dithering and write a 2-bit indexed
   PNG.
 
@@ -227,13 +228,16 @@ for a CLI that renders once and exits, but not for a long-running process.
 
 - Input is normalised JSON (`title`, `unit`, `readings`), not Withings
   measure groups. The title and unit come from the data, not from code.
-- The 8-month history window is fixed in `chart.js`, not a parameter. It is to
-  default to the data range instead (see Decisions).
-- The footer uses the `-generated-at` and `-timezone` values, not the clock
-  and zone of the host (the time still defaults to now, the zone to UTC). The
-  zone is to come from the terminal environment instead (see Decisions).
-- Fewer than two readings draws "Not enough readings" and exits 0; the legacy
-  renderer returns an error.
+- The chart covers every reading, not the last 8 months.
+  `data-history-months` restores a window, by the legacy rule; a value that is
+  not a positive whole number fails the run.
+- Month bands also split on a change of year.
+- The footer's time is the `-generated-at` value (default now). Its zone, and
+  that of every date, is `-timezone`, else `TZ`, else the system zone. A
+  misspelt `TZ` silently gives UTC. With `TZ` unset and no `-timezone`,
+  `.Context.Timezone` is `Local`, not an IANA name; the weight chart does not
+  read it.
+- Fewer than two usable readings fails the run, as in the legacy renderer.
 - A zero value range is widened by 5 instead of dividing by zero.
 - Readings without a finite timestamp and value, or with a value beyond
   ±1000, are silently dropped.
@@ -242,13 +246,20 @@ for a CLI that renders once and exits, but not for a long-running process.
 
 ### From HANDOFF section 6
 
-- **Month-label overlap and endpoint-label collisions are not guarded.**
-  November and December nearly touch in the fixture, as in the legacy image.
-  A short first or last month could overlap, and an endpoint label can cross
-  the series. The label collisions are being fixed separately.
+- Month-label overlap and endpoint-label collisions are guarded by one
+  placement routine for every label. It keeps the usual place if free, else
+  nudges, then abbreviates, and leaves out a label with no free place. The
+  title is never moved or left out.
+  - Month labels carry no year. Each stays centred within its own band; only
+    the first and last may move outwards. A long history therefore shows only
+    some months, and which of two near-equal bands keeps its name can depend
+    on a pixel of width.
+  - No label is drawn over the series or axes; an endpoint label moves at
+    most 48px before it is left out.
 - Repeated timestamps are kept and drawn, as before.
-- Month bands start at the first reading of each month and the history
-  window follows the legacy rule, as the section asks.
+- Month bands start at the first reading of each month, and a narrowed history
+  window follows the legacy rule, as the section asks. Covering all readings
+  by default departs from its history window.
 
 ## Unverified
 
