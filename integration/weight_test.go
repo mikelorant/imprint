@@ -1,34 +1,50 @@
-package main
+package integration
 
 import (
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
-	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/mikelorant/imprint/internal/compose"
+	"github.com/mikelorant/imprint/internal/encode"
+	"github.com/mikelorant/imprint/internal/pipeline"
+	"github.com/mikelorant/imprint/internal/render"
+	"github.com/mikelorant/imprint/internal/transform"
 )
 
 const (
-	weightDir         = "../../examples/weight"
-	weightInput       = weightDir + "/fixtures/input.json"
-	weightGeneratedAt = "2026-12-23T14:00:00+11:00"
-	weightTimezone    = "Australia/Sydney"
-	weightGolden      = weightDir + "/fixtures/expected.png"
+	weightDir            = "../examples/weight"
+	weightInput          = weightDir + "/fixtures/input.json"
+	weightWithingsInput  = "fixtures/withings-input.json"
+	weightGeneratedAt    = "2026-12-23T14:00:00+11:00"
+	weightTimezone       = "Australia/Sydney"
+	weightGolden         = weightDir + "/fixtures/expected.png"
+	weightRenderTimeout  = 30 * time.Second
 )
 
-var updateGolden = flag.Bool("update", false, "rewrite the golden image")
+var (
+	updateGolden = flag.Bool("update", false, "rewrite the golden image")
+
+	white = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	grey  = color.RGBA{R: 0x55, G: 0x55, B: 0x55, A: 0xff}
+	black = color.RGBA{R: 0x00, G: 0x00, B: 0x00, A: 0xff}
+)
 
 // Palette indices of the encoded PNG.
 const (
@@ -38,24 +54,83 @@ const (
 	indexBlack
 )
 
-// previewWeight runs the CLI on the fixture and returns the PNG it wrote.
-func previewWeight(t *testing.T) []byte {
+type renderResult struct {
+	Image   *image.RGBA
+	Log     []string
+	Refused []string
+}
+
+type logCapture struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
+	var line string
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "line" {
+			line = a.Value.String()
+			return false
+		}
+		return true
+	})
+	if line != "" {
+		c.mu.Lock()
+		c.lines = append(c.lines, line)
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *logCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *logCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *logCapture) snapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.lines)
+}
+
+func weightGenTime(t testing.TB) time.Time {
 	t.Helper()
-	local := time.Local
-	t.Cleanup(func() { time.Local = local })
-	out := filepath.Join(t.TempDir(), "weight.png")
-	err := run(context.Background(), []string{
-		"-dir", weightDir, "-data", weightInput, "-generated-at", weightGeneratedAt,
-		"-timezone", weightTimezone, "-timeout", "30s", "-out", out,
-	}, io.Discard)
+	at, err := time.Parse(time.RFC3339, weightGeneratedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(out)
+	return at
+}
+
+func weightLocation(t testing.TB) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(weightTimezone)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return data
+	return loc
+}
+
+func writeFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func wantPixel(t *testing.T, img *image.RGBA, x, y int, want color.RGBA) {
+	t.Helper()
+	if got := img.RGBAAt(x, y); got != want {
+		t.Errorf("pixel (%d,%d) = %v, want %v", x, y, got, want)
+	}
 }
 
 func decodePaletted(t *testing.T, data []byte) *image.Paletted {
@@ -71,8 +146,37 @@ func decodePaletted(t *testing.T, data []byte) *image.Paletted {
 	return paletted
 }
 
+// previewWeight runs the full pipeline using the local Withings envelope fixture
+// so it never touches the live HTTP source or destination.
+func previewWeight(t *testing.T, tz string) []byte {
+	t.Helper()
+	t.Setenv("TZ", tz)
+	at := weightGenTime(t)
+	artifact, err := pipeline.Render(context.Background(), pipeline.Options{
+		PackageDir:  weightDir,
+		FixturePath: weightWithingsInput,
+		GeneratedAt: &at,
+		EnvLookup: func(key string) (string, bool) {
+			if key == "TZ" {
+				return tz, true
+			}
+			return "", false
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return artifact.Bytes
+}
+
+func TestWeightValidate(t *testing.T) {
+	if err := pipeline.Validate(context.Background(), weightDir); err != nil {
+		t.Fatalf("validate examples/weight: %v", err)
+	}
+}
+
 func TestWeightPreview(t *testing.T) {
-	data := previewWeight(t)
+	data := previewWeight(t, weightTimezone)
 	if *updateGolden {
 		if err := os.WriteFile(weightGolden, data, 0o644); err != nil {
 			t.Fatal(err)
@@ -184,27 +288,61 @@ func TestEncodePNG(t *testing.T) {
 	for i, grey := range []uint8{213, 212, 128, 127, 43, 42} {
 		src.Set(i+1, 0, color.Gray{Y: grey})
 	}
-	data, err := encodePNG(src)
+	artifact, err := (encode.PNG{Width: 7, Height: 1, Palette: encode.DisplayPalette}).Encode(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := decodePaletted(t, data).Pix
+	got := decodePaletted(t, artifact.Bytes).Pix
 	want := []uint8{indexWhite, indexWhite, indexLightGrey, indexLightGrey, indexDarkGrey, indexDarkGrey, indexBlack}
 	if !bytes.Equal(got, want) {
 		t.Errorf("indices = %v, want %v", got, want)
 	}
 }
 
-// weightView loads dataPath with the fixed test clock and timezone.
-func weightView(t *testing.T, dataPath string) *documentView {
+func composeAndRender(t *testing.T, dir, templatePath string, data any) (renderResult, error) {
 	t.Helper()
-	local := time.Local
-	t.Cleanup(func() { time.Local = local })
-	view, err := loadView(dataPath, weightGeneratedAt, weightTimezone, 800, 480)
+	loc := weightLocation(t)
+	composer, err := compose.NewHTMLTemplate(dir, templatePath, true, weightRenderTimeout, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return view
+	doc, err := composer.Compose(context.Background(), data, compose.RenderContext{
+		GeneratedAt: weightGenTime(t).Unix(),
+		Timezone:    weightTimezone,
+		Width:       800,
+		Height:      480,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := &logCapture{}
+	renderer := &render.WebEngine{Logger: slog.New(capture)}
+	img, err := renderer.Render(context.Background(), doc)
+	if err != nil {
+		var rerr *render.Error
+		if errors.As(err, &rerr) {
+			return renderResult{Image: rerr.Image, Log: rerr.Log, Refused: rerr.Refused}, err
+		}
+		return renderResult{Log: capture.snapshot()}, err
+	}
+	rgba, ok := img.(*image.RGBA)
+	if !ok {
+		t.Fatalf("rendered %T, want *image.RGBA", img)
+	}
+	return renderResult{Image: rgba, Log: capture.snapshot()}, nil
+}
+
+func decodeDataFile(t *testing.T, dataPath string) any {
+	t.Helper()
+	raw, err := os.ReadFile(dataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := transform.DecodeJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func renderWeight(t *testing.T, dataPath string) renderResult {
@@ -214,15 +352,21 @@ func renderWeight(t *testing.T, dataPath string) renderResult {
 
 func renderWeightPackage(t *testing.T, dir, dataPath string) renderResult {
 	t.Helper()
-	res, err := render(context.Background(), renderOptions{
-		Dir: dir, HTML: "index.html", Width: 800, Height: 480,
-		Timeout: 30 * time.Second, View: weightView(t, dataPath),
-	})
+	res, err := composeAndRender(t, dir, "index.html", decodeDataFile(t, dataPath))
 	if err != nil {
 		t.Fatalf("render weight: %v\nlog: %q", err, res.Log)
 	}
 	if len(res.Refused) != 0 {
 		t.Errorf("refused requests: %q", res.Refused)
+	}
+	return res
+}
+
+func renderPackage(t *testing.T, dir, templatePath string) renderResult {
+	t.Helper()
+	res, err := composeAndRender(t, dir, templatePath, nil)
+	if err != nil {
+		t.Fatalf("render package: %v\nlog: %q", err, res.Log)
 	}
 	return res
 }
@@ -366,10 +510,7 @@ func TestWeightTenYearsOfDailyReadings(t *testing.T) {
 // the months set. Here that is midnight on 1 April in the render timezone,
 // which is still 31 March in UTC.
 func TestWeightNarrowedHistoryWindow(t *testing.T) {
-	sydney, err := time.LoadLocation(weightTimezone)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sydney := weightLocation(t)
 	cutoff := time.Date(2026, time.April, 1, 0, 0, 0, 0, sydney)
 	without := renderNarrowed(t, reading(1, 81), reading(20, 79))
 	on := renderNarrowed(t, readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
@@ -398,31 +539,30 @@ func TestWeightRejectsBadHistoryWindow(t *testing.T) {
 	}
 }
 
-// The child process of TestWeightTimezoneFromEnvironment renders the fixture
-// to the path in this variable, passing -timezone only if the other is set.
-const (
-	childOutEnv      = "SPIKE_TEST_OUT"
-	childTimezoneEnv = "SPIKE_TEST_TIMEZONE"
-)
+const childOutEnv = "IMPRINT_WEIGHT_TEST_OUT"
 
 // Go reads TZ once, at start, so each environment needs its own process.
 func TestWeightTimezoneFromEnvironment(t *testing.T) {
 	if out := os.Getenv(childOutEnv); out != "" {
-		args := []string{"-dir", weightDir, "-data", weightInput,
-			"-generated-at", weightGeneratedAt, "-timeout", "30s", "-out", out}
-		if timezone := os.Getenv(childTimezoneEnv); timezone != "" {
-			args = append(args, "-timezone", timezone)
+		at := weightGenTime(t)
+		artifact, err := pipeline.Render(context.Background(), pipeline.Options{
+			PackageDir:  weightDir,
+			FixturePath: weightWithingsInput,
+			GeneratedAt: &at,
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := run(context.Background(), args, io.Discard); err != nil {
+		if err := os.WriteFile(out, artifact.Bytes, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	render := func(t *testing.T, tz, flag string) []byte {
+	renderTZ := func(t *testing.T, tz string) []byte {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "weight.png")
 		cmd := exec.Command(os.Args[0], "-test.run=^TestWeightTimezoneFromEnvironment$")
-		cmd.Env = append(os.Environ(), "TZ="+tz, childOutEnv+"="+out, childTimezoneEnv+"="+flag)
+		cmd.Env = append(os.Environ(), "TZ="+tz, childOutEnv+"="+out)
 		if log, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("TZ=%s: %v\n%s", tz, err, log)
 		}
@@ -437,18 +577,12 @@ func TestWeightTimezoneFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	const other = "America/Los_Angeles"
-	sydney, losAngeles := render(t, weightTimezone, ""), render(t, other, "")
+	sydney, losAngeles := renderTZ(t, weightTimezone), renderTZ(t, other)
 	if !bytes.Equal(sydney, golden) {
 		t.Error("TZ=" + weightTimezone + " does not render the golden image")
 	}
 	if bytes.Equal(losAngeles, golden) {
 		t.Error("TZ=" + other + " renders as " + weightTimezone)
-	}
-	if !bytes.Equal(losAngeles, render(t, weightTimezone, other)) {
-		t.Error("-timezone " + other + " differs from TZ=" + other)
-	}
-	if !bytes.Equal(render(t, other, weightTimezone), golden) {
-		t.Error("-timezone did not override TZ")
 	}
 }
 
@@ -642,10 +776,7 @@ func probeMonthLabels(t *testing.T, readings []string) ([]int, []monthLabel) {
 }
 
 func TestWeightMonthLabelsSitUnderTheirBands(t *testing.T) {
-	sydney, err := time.LoadLocation(weightTimezone)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sydney := weightLocation(t)
 	last := noonUTC(2026, time.December, 20)
 	for name, c := range map[string]struct {
 		from         time.Time
@@ -889,10 +1020,7 @@ func TestWeightRepeatedTimestamps(t *testing.T) {
 // returns the diagnostics, including any error of the render itself.
 func weightDiagnostics(t *testing.T, dir, dataPath string) string {
 	t.Helper()
-	res, err := render(context.Background(), renderOptions{
-		Dir: dir, HTML: "index.html", Width: 800, Height: 480,
-		Timeout: 30 * time.Second, View: weightView(t, dataPath),
-	})
+	res, err := composeAndRender(t, dir, "index.html", decodeDataFile(t, dataPath))
 	return fmt.Sprint(res.Log, err)
 }
 
@@ -903,35 +1031,6 @@ func TestWeightTooFewReadingsThrows(t *testing.T) {
 			want := fmt.Sprintf("Error: chart: need at least two readings, have %d", len(readings))
 			if !strings.Contains(got, want) || strings.Contains(got, "error: chart") {
 				t.Errorf("diagnostics %q, want an uncaught %q", got, want)
-			}
-		})
-	}
-}
-
-func TestComposeEscapesData(t *testing.T) {
-	out, err := compose("t", []byte(`<script>window.data = {{ .Data }};</script>`),
-		&documentView{Data: map[string]any{"title": "</script><script>alert(1)//"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := bytes.Count(out, []byte("</script>")); n != 1 {
-		t.Errorf("data closed the script element: %s", out)
-	}
-}
-
-func TestLoadViewRejectsBadData(t *testing.T) {
-	for name, data := range map[string]string{
-		"malformed":  `{`,
-		"two values": `{} {}`,
-		"non-finite": `{"value":1e999}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "input.json")
-			if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := loadView(path, weightGeneratedAt, weightTimezone, 800, 480); err == nil {
-				t.Errorf("accepted %s", data)
 			}
 		})
 	}

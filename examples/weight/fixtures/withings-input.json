@@ -1,0 +1,2681 @@
+{
+  "status": 0,
+  "body": {
+    "updatetime": 1797969600,
+    "timezone": "Australia/Sydney",
+    "more": 0,
+    "offset": 0,
+    "measuregrps": [
+      {
+        "date": 1774987200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9200,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775073600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9214,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775160000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9230,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775246400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9149,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775336400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9099,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775422800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9124,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775509200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9114,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775595600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9062,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775682000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9040,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775768400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9021,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775854800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9031,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1775941200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9076,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776027600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9009,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776114000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9024,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776200400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8978,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776286800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 9002,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776373200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8987,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776459600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8997,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776546000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8953,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776632400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8973,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776718800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8990,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776805200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8953,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776891600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8935,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1776978000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8949,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777064400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8963,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777150800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8887,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777237200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8866,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777323600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8858,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777410000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8879,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777496400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8903,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777582800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8856,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777669200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8831,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777755600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8822,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777842000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8844,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1777928400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8807,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778014800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8802,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778101200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8780,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778187600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8786,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778274000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8775,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778360400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8752,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778446800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8753,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778533200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8756,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778619600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8811,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778706000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8827,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778792400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8803,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778878800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8814,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1778965200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8738,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779051600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8765,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779138000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8745,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779224400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8741,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779310800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8728,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779397200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8754,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779483600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8690,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779570000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8666,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779656400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8668,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779742800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8664,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779829200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8686,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1779915600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8661,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780002000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8671,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780088400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8669,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780174800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8665,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780261200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8676,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780347600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8678,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780434000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8666,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780520400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8637,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780606800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8627,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780693200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8644,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780779600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8634,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780866000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8642,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1780952400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8587,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781038800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8558,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781125200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8605,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781211600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8564,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781298000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8549,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781384400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8519,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781470800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8505,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781557200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8490,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781643600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8480,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781730000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8476,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781816400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8536,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781902800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8527,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1781989200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8520,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782075600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8473,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782162000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8462,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782248400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8458,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782334800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8447,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782421200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8483,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782507600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8490,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782594000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8463,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782680400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8408,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782766800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8429,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782853200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8435,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1782939600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8437,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783026000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8460,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783112400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8447,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783198800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8378,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783285200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8384,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783371600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8344,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783458000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8399,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783544400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8402,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783630800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8413,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783717200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8413,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783803600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8383,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783890000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8305,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1783976400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8274,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784062800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8272,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784149200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8316,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784235600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8272,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784322000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8264,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784408400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8248,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784494800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8222,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784581200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8242,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784667600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8258,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784754000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8272,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784840400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8287,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1784926800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8265,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785013200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8226,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785099600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8198,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785186000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8196,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785272400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8191,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785358800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8207,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785445200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8164,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785531600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8137,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785618000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8116,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785704400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8153,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785790800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8136,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785877200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8117,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1785963600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8096,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786050000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8077,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786136400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8103,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786222800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8117,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786309200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8136,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786395600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8104,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786482000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8083,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786568400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8050,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786654800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8061,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786741200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8034,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786827600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8057,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1786914000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8066,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787000400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8053,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787086800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8078,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787173200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8009,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787259600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7999,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787346000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7985,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787432400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8002,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787518800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8048,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787605200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8026,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787691600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8051,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787778000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8048,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787864400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8040,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1787950800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7986,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788037200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8007,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788123600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7967,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788210000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7938,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788296400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7984,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788382800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 8001,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788469200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7956,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788555600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7968,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788642000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7947,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788728400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7975,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788814800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7950,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788901200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7950,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1788987600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7930,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789074000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7875,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789160400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7931,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789246800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7875,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789333200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7853,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789419600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7906,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789506000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7927,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789592400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7915,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789678800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7857,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789765200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7825,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789851600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7827,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1789938000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7892,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790024400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7854,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790110800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7835,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790197200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7818,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790283600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7811,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790370000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7788,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790456400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7779,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790542800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7849,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790629200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7858,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790715600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7853,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790802000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7876,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790888400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7851,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1790974800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7868,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791057600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7877,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791144000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7858,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791230400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7865,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791316800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7819,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791403200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7782,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791489600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7799,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791576000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7778,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791662400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7780,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791748800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7799,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791835200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7788,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1791921600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7817,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792008000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7753,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792094400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7783,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792180800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7797,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792267200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7764,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792353600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7767,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792440000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7786,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792526400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7750,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792612800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7735,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792699200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7696,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792785600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7678,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792872000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7729,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1792958400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7711,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793044800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7676,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793131200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7669,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793217600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7640,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793304000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7686,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793390400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7716,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793476800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7652,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793563200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7667,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793649600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7640,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793736000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7637,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793822400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7683,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793908800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7641,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1793995200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7621,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794081600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7601,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794168000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7584,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794254400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7629,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794340800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7654,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794427200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7654,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794513600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7622,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794600000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7652,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794686400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7653,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794772800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7641,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794859200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7627,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1794945600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7634,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795032000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7618,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795118400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7574,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795204800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7554,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795291200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7532,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795377600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7604,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795464000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7626,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795550400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7619,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795636800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7573,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795723200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7589,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795809600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7543,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795896000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7516,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1795982400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7525,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796068800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7535,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796155200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7510,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796241600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7515,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796328000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7500,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796414400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7508,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796500800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7575,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796587200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7601,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796673600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7544,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796760000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7591,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796846400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7572,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1796932800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7558,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797019200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7575,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797105600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7608,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797192000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7591,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797278400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7551,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797364800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7576,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797451200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7583,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797537600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7571,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797624000,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7590,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797710400,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7555,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797796800,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7590,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797883200,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7586,
+            "unit": -2
+          }
+        ]
+      },
+      {
+        "date": 1797969600,
+        "measures": [
+          {
+            "type": 1,
+            "value": 7600,
+            "unit": -2
+          }
+        ]
+      }
+    ]
+  }
+}
