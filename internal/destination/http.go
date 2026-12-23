@@ -32,6 +32,10 @@ const (
 	httpMinSecretSegment = 4
 )
 
+// httpPublicSegments are the fixed route words of a plugin image URL, which
+// stay readable on their own. Any other long enough segment is secret.
+var httpPublicSegments = []string{"plugin_settings", "image"}
+
 // HTTP posts artifacts to URL as the raw request body.
 //
 // URL is a secret: errors never contain it, and they do not wrap the errors of
@@ -98,7 +102,7 @@ func transportError(ctx context.Context, err error, secrets []string) error {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	detail := excerpt(err.Error(), secrets)
+	detail := excerpt(err.Error(), secrets, false)
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return fmt.Errorf("deliver over http: %s: %w", detail, context.DeadlineExceeded)
@@ -112,19 +116,25 @@ func statusError(resp *http.Response, secrets []string) error {
 	message := fmt.Sprintf("deliver over http: status %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	if resp.StatusCode == http.StatusTooManyRequests {
 		message = fmt.Sprintf("deliver over http: rate limited (status %d)", resp.StatusCode)
-		if after := excerpt(resp.Header.Get("Retry-After"), secrets); after != "" {
+		if after := excerpt(resp.Header.Get("Retry-After"), secrets, false); after != "" {
 			message += ", Retry-After: " + after
 		}
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit+1))
-	if err != nil || len(body) > httpBodyLimit {
-		// A cut body can end in part of a secret, which would not be matched.
-		// secrets is ordered longest first.
-		body = body[:max(0, min(len(body), httpBodyLimit)-len(secrets[0]))]
-	}
-	if text := excerpt(string(body), secrets); text != "" {
-		message += ": " + text
+	// A 101 hands the connection over, out of reach of the deadline, so reading
+	// it could block for as long as the server likes.
+	if resp.StatusCode >= 200 {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit+1))
+		cut := err != nil || len(body) > httpBodyLimit
+		if cut {
+			// Part of a rune would hide the partial secret before it.
+			body = bytes.TrimRightFunc(body[:min(len(body), httpBodyLimit)], func(r rune) bool {
+				return r == utf8.RuneError
+			})
+		}
+		if text := excerpt(string(body), secrets, cut); text != "" {
+			message += ": " + text
+		}
 	}
 	return errors.New(message)
 }
@@ -141,8 +151,10 @@ func urlSecrets(rawURL string, target *url.URL) []string {
 		}
 	}
 	add(2, target.RequestURI(), target.Path, target.EscapedPath())
-	add(httpMinSecretSegment, strings.Split(target.Path, "/")...)
-	add(httpMinSecretSegment, strings.Split(target.EscapedPath(), "/")...)
+	segments := append(strings.Split(target.Path, "/"), strings.Split(target.EscapedPath(), "/")...)
+	add(httpMinSecretSegment, slices.DeleteFunc(segments, func(segment string) bool {
+		return slices.Contains(httpPublicSegments, segment)
+	})...)
 	add(1, target.RawQuery, target.Fragment)
 	for _, values := range target.Query() {
 		add(httpMinSecretSegment, values...)
@@ -158,8 +170,9 @@ func urlSecrets(rawURL string, target *url.URL) []string {
 
 // excerpt makes untrusted text fit for an error: one line of printable
 // characters, with secrets redacted in any letter case, cut to
-// httpExcerptLimit bytes.
-func excerpt(text string, secrets []string) string {
+// httpExcerptLimit bytes. When cut says text lost its end, a trailing start of
+// a secret is dropped too.
+func excerpt(text string, secrets []string, cut bool) string {
 	text = strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return ' '
@@ -174,6 +187,9 @@ func excerpt(text string, secrets []string) string {
 	}
 	// Redaction precedes the cut, which could otherwise leave part of a secret.
 	text = regexp.MustCompile("(?i)"+strings.Join(patterns, "|")).ReplaceAllLiteralString(text, "[redacted]")
+	if cut {
+		text = trimPartialSecret(text, secrets)
+	}
 
 	if len(text) <= httpExcerptLimit {
 		return text
@@ -183,4 +199,22 @@ func excerpt(text string, secrets []string) string {
 		end--
 	}
 	return text[:end] + "..."
+}
+
+// trimPartialSecret drops the longest end of text that begins one of secrets, in
+// any letter case. secrets is ordered longest first.
+func trimPartialSecret(text string, secrets []string) string {
+	for i := range text {
+		if len(text)-i > len(secrets[0]) {
+			continue
+		}
+		tail := []rune(text[i:])
+		for _, secret := range secrets {
+			runes := []rune(secret)
+			if len(tail) <= len(runes) && strings.EqualFold(string(tail), string(runes[:len(tail)])) {
+				return strings.TrimSpace(text[:i])
+			}
+		}
+	}
+	return text
 }

@@ -183,6 +183,113 @@ func TestHTTPDeliverRedactsEchoedURL(t *testing.T) {
 	}
 }
 
+func TestHTTPDeliverHidesSecretInCutBody(t *testing.T) {
+	// padding leaves room bytes of the read limit for what follows it.
+	padding := func(room int) string { return strings.Repeat("\n", httpBodyLimit-room) }
+	tail := strings.Repeat("\n", 100)
+	// Trimming a URL's length off a cut body would end it inside these secrets,
+	// keeping keep bytes of the ID; urlLength is only known to the handler.
+	const keep, marker = 8, "{url length}"
+	for name, test := range map[string]struct {
+		body    string
+		dropped bool
+		want    string
+	}{
+		"oversize, secret before the limit": {
+			body: marker + httpSecretID + tail,
+			want: ": [redacted]",
+		},
+		"oversize, secret across the limit": {
+			body: padding(len(httpSecretID)-1) + httpSecretID + tail,
+		},
+		"oversize, rune across the limit": {
+			body: padding(len("s3cr")+1) + "s3cr\u00e9" + tail,
+		},
+		"dropped, whole secret": {
+			body:    "unknown plugin " + httpSecretID + marker,
+			dropped: true,
+			want:    ": unknown plugin [redacted]",
+		},
+		"dropped, part of the secret": {
+			body:    "unknown plugin " + strings.ToUpper(httpSecretID[:9]),
+			dropped: true,
+			want:    ": unknown plugin",
+		},
+		"dropped, part of the path": {
+			body:    "no route " + httpSecretPath[:len(httpSecretPath)-2],
+			dropped: true,
+			want:    ": no route /api/[redacted]/",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			destination := newHTTPDestination(t, func(w http.ResponseWriter, r *http.Request) {
+				urlLength := len("http://" + r.Host + r.URL.Path)
+				fill := padding(urlLength + keep)
+				if test.dropped {
+					fill = strings.Repeat("\n", urlLength-keep)
+				}
+				body := strings.Replace(test.body, marker, fill, 1)
+				if test.dropped {
+					// Returning short of this length closes the connection.
+					w.Header().Set("Content-Length", strconv.Itoa(len(body)+500))
+				}
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, body)
+			})
+
+			err := destination.Deliver(context.Background(), artifact)
+			requireNoSecret(t, err)
+			if want := "deliver over http: status 422 Unprocessable Entity" + test.want; err.Error() != want {
+				t.Errorf("error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestHTTPDeliverKeepsRouteWordsReadable(t *testing.T) {
+	const id = "7b1c9e42-5a3d-4f8e-9c06-2d4b8a1f6e35"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, "Invalid image for plugin_settings "+strings.ToUpper(id)+" at "+r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+
+	destination := HTTP{URL: server.URL + "/api/plugin_settings/" + id + "/image"}
+	err := destination.Deliver(context.Background(), artifact)
+	want := "deliver over http: status 422 Unprocessable Entity: Invalid image for plugin_settings [redacted] at [redacted]"
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
+func TestHTTPDeliverDoesNotReadSwitchedProtocol(t *testing.T) {
+	destination := newHTTPDestination(t, func(w http.ResponseWriter, _ *http.Request) {
+		conn, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n")
+		// Hold the connection open until the client drops it.
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.Copy(io.Discard, buffered)
+	})
+	destination.Timeout = time.Second
+
+	result := make(chan error, 1)
+	go func() { result <- destination.Deliver(context.Background(), artifact) }()
+	select {
+	case err := <-result:
+		requireNoSecret(t, err)
+		if want := "deliver over http: status 101 Switching Protocols"; err.Error() != want {
+			t.Errorf("error = %q, want %q", err, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Deliver is still blocked past its timeout")
+	}
+}
+
 func TestHTTPDeliverBoundsAndCleansExcerpt(t *testing.T) {
 	destination := newHTTPDestination(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
