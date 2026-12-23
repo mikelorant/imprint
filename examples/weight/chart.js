@@ -267,15 +267,12 @@
     var unit = data.unit || "";
     var points = usableReadings(data);
     if (points.length) points = historyWindow(points);
+    if (points.length < 2) {
+      throw new Error("chart: need at least two readings, have " + points.length);
+    }
     // The title is never moved or left out, however long it is.
     placeLabel("title", null, [{ x: LEFT, y: 5, content: title }]);
     drawTimestamp();
-    if (points.length < 2) {
-      console.error("chart: need at least two readings, have " + points.length);
-      var none = "Not enough readings";
-      placeLabel("body", PLOT, [{ x: (LEFT + RIGHT - textWidth("body", none)) / 2 | 0, y: (TOP + BOTTOM) / 2, content: none }]);
-      return;
-    }
 
     var first = points[0], last = points[points.length - 1];
     var values = points.map(function (p) { return p.value; });
