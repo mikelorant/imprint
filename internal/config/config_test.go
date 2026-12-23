@@ -440,6 +440,15 @@ var badURLs = []string{
 	"https://example.invalid/s3cret\u00a0",
 	"https://example.invalid:0/s3cret",
 	"https://example.invalid:65536/s3cret",
+	"https://example.invalid:0443/s3cret",
+	"https://user:pw@example.invalid/s3cret",
+	"https://evil@127.0.0.1/s3cret",
+	`https://example.invalid\s3cret`,
+	"https://example.invalid/s3cret#frag",
+	"https://example.invalid/s3cret#",
+	"https://example.invalid./s3cret",
+	"https://example.invalid/s3cret\n",
+	"https://example.invalid/s3cret\t",
 }
 
 // httpDestination returns the minimal configuration with an http destination
@@ -450,11 +459,11 @@ func httpDestination(lines string) string {
 
 func TestLoadKeepsHTTPDestination(t *testing.T) {
 	for url, timeout := range map[string]*Duration{
-		"http://example.invalid":                    nil,
-		"HTTPS://user:pw@example.invalid:8443/a?b=": {2 * time.Second},
-		"https://example.invalid:65535/a%20b":       nil,
-		"${IMPRINT_UNSET}":                          nil,
-		"https://example.invalid/${IMPRINT_UNSET}":  nil,
+		"http://example.invalid":                   nil,
+		"HTTPS://example.invalid:8443/a?b=":        {2 * time.Second},
+		"https://example.invalid:65535/a%20b":      nil,
+		"${IMPRINT_UNSET}":                         nil,
+		"https://example.invalid/${IMPRINT_UNSET}": nil,
 		"${": nil,
 	} {
 		lines := "  url: '" + url + "'\n"
@@ -681,7 +690,7 @@ func TestLoadHTTPSourceDefaultsAndFull(t *testing.T) {
 		}
 	})
 
-	t.Run("loopback http and basic client auth without secret", func(t *testing.T) {
+	t.Run("loopback http and basic client auth with secret", func(t *testing.T) {
 		for _, host := range []string{"localhost", "127.0.0.1", "[::1]"} {
 			yaml := httpSourceYAML(fmt.Sprintf(`  url: http://%s:8080/data
   headers:
@@ -690,6 +699,7 @@ func TestLoadHTTPSourceDefaultsAndFull(t *testing.T) {
     type: oauth2
     name: local
     client_id: cid
+    client_secret: sec
     authorize_url: http://%s:8081/auth
     token_url: http://%s:8081/token
     redirect_url: http://%s:9000/cb
@@ -737,9 +747,25 @@ func TestLoadRejectsInvalidHTTPSource(t *testing.T) {
 		{"bad method", httpSourceYAML(goodURL + "  method: PUT\n"), "source.method: must be GET or POST"},
 		{"lowercase method", httpSourceYAML(goodURL + "  method: get\n"), "source.method: must be GET or POST"},
 		{"form and json", httpSourceYAML(goodURL + "  form: {a: b}\n  json: {c: d}\n"), "form and json are mutually exclusive"},
+		{"GET with form", httpSourceYAML(goodURL + "  method: GET\n  form: {a: b}\n"), "method: GET takes no form or json"},
+		{"GET with json", httpSourceYAML(goodURL + "  method: GET\n  json: {a: b}\n"), "method: GET takes no form or json"},
 		{"empty header name", httpSourceYAML(goodURL + "  headers:\n    \"\": v\n"), "headers: name must not be empty"},
+		{"invalid header name space", httpSourceYAML(goodURL + "  headers:\n    \"X Bad\": v\n"), "valid HTTP header token"},
+		{"invalid header name colon", httpSourceYAML(goodURL + "  headers:\n    \"X:Bad\": v\n"), "valid HTTP header token"},
+		{"invalid header name crlf", httpSourceYAML(goodURL + "  headers:\n    \"X\\r\\nInjected\": v\n"), "valid HTTP header token"},
+		{"header value crlf", httpSourceYAML(goodURL + "  headers:\n    X-Key: \"a\\r\\nb\"\n"), "CR, LF or NUL"},
+		{"header value nul", httpSourceYAML(goodURL + "  headers:\n    X-Key: \"a\\x00b\"\n"), "CR, LF or NUL"},
+		{"forbidden Host header", httpSourceYAML(goodURL + "  headers:\n    host: evil.invalid\n"), "host header is forbidden"},
+		{"forbidden Content-Length header", httpSourceYAML(goodURL + "  headers:\n    Content-Length: \"0\"\n"), "Content-Length header is forbidden"},
+		{"forbidden Transfer-Encoding header", httpSourceYAML(goodURL + "  headers:\n    Transfer-Encoding: chunked\n"), "Transfer-Encoding header is forbidden"},
 		{"authorization with auth", httpSourceYAML(goodURL + "  headers:\n    authorization: Bearer x\n" + goodAuth), "Authorization must not be set with auth"},
 		{"non-loopback http url", httpSourceYAML("  url: http://api.example.invalid/data\n"), "source.url: must be an https URL"},
+		{"loopback ipv6 zone id url", httpSourceYAML("  url: http://[::1%25lo0]:8080/data\n"), "source.url: must be an https URL"},
+		{"json non-string map key", httpSourceYAML(goodURL + "  json:\n    1: a\n"), "source.json: map keys must be strings"},
+		{"json nested non-string map key", httpSourceYAML(goodURL + "  json:\n    a:\n      - true: b\n"), "source.json: map keys must be strings"},
+		{"json NaN", httpSourceYAML(goodURL + "  json:\n    x: .nan\n"), "source.json: NaN and Inf are not valid JSON numbers"},
+		{"json Inf", httpSourceYAML(goodURL + "  json:\n    x: .inf\n"), "source.json: NaN and Inf are not valid JSON numbers"},
+		{"json neg Inf", httpSourceYAML(goodURL + "  json:\n    x: -.inf\n"), "source.json: NaN and Inf are not valid JSON numbers"},
 		{"null header value", httpSourceYAML(goodURL + "  headers:\n    X-Key: ~\n"), "source.headers: value must not be null"},
 		{"null query value", httpSourceYAML(goodURL + "  query:\n    k:\n"), "source.query: value must not be null"},
 		{"null form value", httpSourceYAML(goodURL + "  form:\n    k: null\n"), "source.form: value must not be null"},
@@ -749,6 +775,9 @@ func TestLoadRejectsInvalidHTTPSource(t *testing.T) {
 		{"auth empty name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: \"\"")), "auth.name: must be a safe file name"},
 		{"auth dot name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: \".\"")), "auth.name: must be a safe file name"},
 		{"auth dotdot name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: \"..\"")), "auth.name: must be a safe file name"},
+		{"auth embedded dotdot name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: \"a..b\"")), "auth.name: must be a safe file name"},
+		{"auth trailing dot name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: \"a.\"")), "auth.name: must be a safe file name"},
+		{"auth overlong name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: "+strings.Repeat("a", 65))), "auth.name: must be a safe file name"},
 		{"auth slash name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: a/b")), "auth.name: must be a safe file name"},
 		{"auth backslash name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: 'a\\b'")), "auth.name: must be a safe file name"},
 		{"auth hidden name", httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: .hidden")), "auth.name: must be a safe file name"},
@@ -757,14 +786,24 @@ func TestLoadRejectsInvalidHTTPSource(t *testing.T) {
 		{"auth missing client_id", httpSourceYAML(goodURL + replaced(t, goodAuth, "    client_id: cid\n", "")), "auth.client_id: required"},
 		{"auth missing authorize_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "    authorize_url: https://auth.example.invalid/a\n", "")), "auth.authorize_url: required"},
 		{"auth http authorize_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "http://auth.example.invalid/a")), "auth.authorize_url: must be an https URL"},
-		{"auth var authorize_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "${AUTH_URL}")), "auth.authorize_url: must be an https URL"},
+		{"auth var authorize_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "${AUTH_URL}")), "auth.authorize_url: must not contain variable references"},
+		{"auth prefixed var authorize_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "https://auth.example.invalid/${AUTH_URL}")), "auth.authorize_url: must not contain variable references"},
 		{"auth missing token_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "    token_url: https://auth.example.invalid/t\n", "")), "auth.token_url: required"},
 		{"auth http token_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "http://auth.example.invalid/t")), "auth.token_url: must be an https URL"},
-		{"auth var token_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "${TOKEN_URL}")), "auth.token_url: must be an https URL"},
+		{"auth var token_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "${TOKEN_URL}")), "auth.token_url: must not contain variable references"},
+		{"auth prefixed var token_url", httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "https://auth.example.invalid/${TOKEN_URL}")), "auth.token_url: must not contain variable references"},
 		{"auth https redirect_url", httpSourceYAML(goodURL + goodAuth + "    redirect_url: https://127.0.0.1:9876/callback\n"), "auth.redirect_url: must be an http URL to a loopback host"},
 		{"auth remote redirect_url", httpSourceYAML(goodURL + goodAuth + "    redirect_url: http://example.invalid:9876/callback\n"), "auth.redirect_url: must be an http URL to a loopback host"},
-		{"auth var redirect_url", httpSourceYAML(goodURL + goodAuth + "    redirect_url: ${REDIRECT_URL}\n"), "auth.redirect_url: must be an http URL to a loopback host"},
+		{"auth redirect_url missing port", httpSourceYAML(goodURL + goodAuth + "    redirect_url: http://127.0.0.1/callback\n"), "auth.redirect_url: must be an http URL to a loopback host, with an explicit port"},
+		{"auth var redirect_url", httpSourceYAML(goodURL + goodAuth + "    redirect_url: ${REDIRECT_URL}\n"), "auth.redirect_url: must not contain variable references"},
+		{"auth prefixed var redirect_url", httpSourceYAML(goodURL + goodAuth + "    redirect_url: http://127.0.0.1:9876/${CB}\n"), "auth.redirect_url: must not contain variable references"},
 		{"auth bad client_auth", httpSourceYAML(goodURL + goodAuth + "    client_auth: query\n"), "auth.client_auth: must be basic or body"},
+		{"auth basic without secret", httpSourceYAML(goodURL + goodAuth + "    client_auth: basic\n"), "auth.client_auth: basic requires client_secret"},
+		{"auth bad token_root leading dot", httpSourceYAML(goodURL + goodAuth + "    token_root: .body\n"), "auth.token_root: must be dot-separated non-empty segments"},
+		{"auth bad token_root trailing dot", httpSourceYAML(goodURL + goodAuth + "    token_root: body.\n"), "auth.token_root: must be dot-separated non-empty segments"},
+		{"auth bad token_root empty segment", httpSourceYAML(goodURL + goodAuth + "    token_root: a..b\n"), "auth.token_root: must be dot-separated non-empty segments"},
+		{"auth reserved authorize_params", httpSourceYAML(goodURL + goodAuth + "    authorize_params:\n      code_challenge: x\n"), `auth.authorize_params: "code_challenge" is reserved`},
+		{"auth reserved token_params", httpSourceYAML(goodURL + goodAuth + "    token_params:\n      refresh_token: x\n"), `auth.token_params: "refresh_token" is reserved`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -791,7 +830,7 @@ func TestSourceExpandURL(t *testing.T) {
 			t.Errorf("ExpandURL(%q) = %q, %v; want %q", good, got, err, good)
 		}
 	}
-	for _, bad := range append([]string{"", "http://example.invalid/s3cret"}, badURLs...) {
+	for _, bad := range append([]string{"", "http://example.invalid/s3cret", "https://example.invalid/s3cret\x00"}, badURLs...) {
 		got, err := source.ExpandURL(lookup(bad))
 		if got != "" || err == nil || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("ExpandURL of %q = %q, %v; want an error without it", bad, got, err)
@@ -817,26 +856,28 @@ func TestLoadHTTPSourceErrorsDoNotEchoSecrets(t *testing.T) {
 		goodAuth  = "  auth:\n    type: oauth2\n    name: svc\n    client_id: cid\n    authorize_url: https://auth.example.invalid/a\n    token_url: https://auth.example.invalid/t\n"
 	)
 	for name, yaml := range map[string]string{
-		"source type":           replaced(t, minimalYAML, "  type: stdin\n", "  type: s3cret\n"),
-		"bad source url":        httpSourceYAML("  url: http://example.invalid/s3cret\n"),
-		"bad method":            httpSourceYAML(goodURL + "  method: s3cret\n"),
-		"null header value":     httpSourceYAML(goodURL + "  headers:\n    s3cret: ~\n"),
-		"null query value":      httpSourceYAML(goodURL + "  query:\n    s3cret: ~\n"),
-		"null form value":       httpSourceYAML(goodURL + "  form:\n    s3cret: ~\n"),
-		"bad auth type":         httpSourceYAML(goodURL + replaced(t, goodAuth, "type: oauth2", "type: s3cret")),
-		"bad auth name":         httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: /s3cret")),
-		"bad authorize_url":     httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "http://example.invalid/s3cret")),
-		"bad token_url":         httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "http://example.invalid/s3cret")),
-		"bad redirect_url":      httpSourceYAML(goodURL + goodAuth + "    redirect_url: https://example.invalid/s3cret\n"),
-		"bad client_auth":       httpSourceYAML(goodURL + goodAuth + "    client_auth: s3cret\n"),
-		"null token_params":     httpSourceYAML(goodURL + goodAuth + "    token_params:\n      s3cret: ~\n"),
-		"null authorize_params": httpSourceYAML(goodURL + goodAuth + "    authorize_params:\n      s3cret: ~\n"),
-		"url as auth scalar":    httpSourceYAML(goodURL + "  auth: " + secretURL + "\n"),
-		"url in headers list":   httpSourceYAML(goodURL + "  headers: [" + secretURL + "]\n"),
-		"url in query list":     httpSourceYAML(goodURL + "  query: [" + secretURL + "]\n"),
-		"url in form list":      httpSourceYAML(goodURL + "  form: [" + secretURL + "]\n"),
-		"url as auth client_id": httpSourceYAML(goodURL + replaced(t, goodAuth, "client_id: cid", "client_id: ["+secretURL+"]")),
-		"url as client_secret":  httpSourceYAML(goodURL + goodAuth + "    client_secret: [" + secretURL + "]\n"),
+		"source type":               replaced(t, minimalYAML, "  type: stdin\n", "  type: s3cret\n"),
+		"bad source url":            httpSourceYAML("  url: http://example.invalid/s3cret\n"),
+		"bad method":                httpSourceYAML(goodURL + "  method: s3cret\n"),
+		"null header value":         httpSourceYAML(goodURL + "  headers:\n    s3cret: ~\n"),
+		"null query value":          httpSourceYAML(goodURL + "  query:\n    s3cret: ~\n"),
+		"null form value":           httpSourceYAML(goodURL + "  form:\n    s3cret: ~\n"),
+		"bad auth type":             httpSourceYAML(goodURL + replaced(t, goodAuth, "type: oauth2", "type: s3cret")),
+		"bad auth name":             httpSourceYAML(goodURL + replaced(t, goodAuth, "name: svc", "name: /s3cret")),
+		"bad authorize_url":         httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/a", "http://example.invalid/s3cret")),
+		"bad token_url":             httpSourceYAML(goodURL + replaced(t, goodAuth, "https://auth.example.invalid/t", "http://example.invalid/s3cret")),
+		"bad redirect_url":          httpSourceYAML(goodURL + goodAuth + "    redirect_url: https://example.invalid/s3cret\n"),
+		"bad client_auth":           httpSourceYAML(goodURL + goodAuth + "    client_auth: s3cret\n"),
+		"null token_params":         httpSourceYAML(goodURL + goodAuth + "    token_params:\n      s3cret: ~\n"),
+		"null authorize_params":     httpSourceYAML(goodURL + goodAuth + "    authorize_params:\n      s3cret: ~\n"),
+		"url as auth scalar":        httpSourceYAML(goodURL + "  auth: " + secretURL + "\n"),
+		"url in headers list":       httpSourceYAML(goodURL + "  headers: [" + secretURL + "]\n"),
+		"url in query list":         httpSourceYAML(goodURL + "  query: [" + secretURL + "]\n"),
+		"url in form list":          httpSourceYAML(goodURL + "  form: [" + secretURL + "]\n"),
+		"url as auth client_id":     httpSourceYAML(goodURL + replaced(t, goodAuth, "client_id: cid", "client_id: ["+secretURL+"]")),
+		"url as client_secret":      httpSourceYAML(goodURL + goodAuth + "    client_secret: [" + secretURL + "]\n"),
+		"plain secret wrong type":   httpSourceYAML(goodURL + goodAuth + "    client_secret: !!int s3cret\n"),
+		"plain secret in int field": replaced(t, minimalYAML, "width: 800", "width: s3cret"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(writePackage(t, yaml))

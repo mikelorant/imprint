@@ -17,8 +17,30 @@ import (
 // version is the only pipeline.yaml schema version.
 const version = 1
 
-// safeAuthName matches a single file name component without leading dots or dashes.
-var safeAuthName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+// safeAuthName matches a single file name component without leading dots or dashes,
+// capped at 64 characters.
+var safeAuthName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+var (
+	reservedAuthorizeParams = map[string]bool{
+		"response_type":         true,
+		"client_id":             true,
+		"redirect_uri":          true,
+		"state":                 true,
+		"scope":                 true,
+		"code_challenge":        true,
+		"code_challenge_method": true,
+	}
+	reservedTokenParams = map[string]bool{
+		"grant_type":    true,
+		"code":          true,
+		"redirect_uri":  true,
+		"refresh_token": true,
+		"client_id":     true,
+		"client_secret": true,
+		"code_verifier": true,
+	}
+)
 
 // validate checks a Config that has had its defaults applied. It reads no
 // files and expands no variables.
@@ -109,12 +131,12 @@ func (s SourceConfig) validate() error {
 		if s.Form != nil && s.JSON != nil {
 			return errors.New("form and json are mutually exclusive")
 		}
-		for key := range s.Headers {
-			if key == "" {
-				return errors.New("headers: name must not be empty")
-			}
-			if s.Auth != nil && strings.EqualFold(key, "Authorization") {
-				return errors.New("headers: Authorization must not be set with auth")
+		if s.Method == "GET" && (s.Form != nil || s.JSON != nil) {
+			return errors.New("method: GET takes no form or json")
+		}
+		for key, value := range s.Headers {
+			if err := validateHeader(key, value, s.Auth != nil); err != nil {
+				return fmt.Errorf("headers: %w", err)
 			}
 		}
 		if s.Auth != nil {
@@ -153,7 +175,7 @@ func (a AuthConfig) validate() error {
 	if a.Type != "oauth2" {
 		return errors.New("type: must be oauth2")
 	}
-	if !safeAuthName.MatchString(a.Name) {
+	if !safeAuthName.MatchString(a.Name) || strings.Contains(a.Name, "..") || strings.HasSuffix(a.Name, ".") {
 		return errors.New("name: must be a safe file name")
 	}
 	if a.ClientID == "" {
@@ -162,14 +184,23 @@ func (a AuthConfig) validate() error {
 	if a.AuthorizeURL == "" {
 		return errors.New("authorize_url: required")
 	}
+	if strings.Contains(a.AuthorizeURL, "${") {
+		return errors.New("authorize_url: must not contain variable references")
+	}
 	if err := validateSourceURL(a.AuthorizeURL); err != nil {
 		return fmt.Errorf("authorize_url: %w", err)
 	}
 	if a.TokenURL == "" {
 		return errors.New("token_url: required")
 	}
+	if strings.Contains(a.TokenURL, "${") {
+		return errors.New("token_url: must not contain variable references")
+	}
 	if err := validateSourceURL(a.TokenURL); err != nil {
 		return fmt.Errorf("token_url: %w", err)
+	}
+	if strings.Contains(a.RedirectURL, "${") {
+		return errors.New("redirect_url: must not contain variable references")
 	}
 	if err := validateRedirectURL(a.RedirectURL); err != nil {
 		return fmt.Errorf("redirect_url: %w", err)
@@ -177,7 +208,74 @@ func (a AuthConfig) validate() error {
 	if a.ClientAuth != "basic" && a.ClientAuth != "body" {
 		return errors.New("client_auth: must be basic or body")
 	}
+	if a.ClientAuth == "basic" && a.ClientSecret == "" {
+		return errors.New("client_auth: basic requires client_secret")
+	}
+	if a.TokenRoot != "" {
+		if err := validateDotPath(a.TokenRoot); err != nil {
+			return fmt.Errorf("token_root: %w", err)
+		}
+	}
+	for key := range a.AuthorizeParams {
+		if reservedAuthorizeParams[key] {
+			return fmt.Errorf("authorize_params: %q is reserved", key)
+		}
+	}
+	for key := range a.TokenParams {
+		if reservedTokenParams[key] {
+			return fmt.Errorf("token_params: %q is reserved", key)
+		}
+	}
 	return nil
+}
+
+func validateDotPath(path string) error {
+	for _, seg := range strings.Split(path, ".") {
+		if seg == "" {
+			return errors.New("must be dot-separated non-empty segments")
+		}
+	}
+	return nil
+}
+
+func validateHeader(name, value string, hasAuth bool) error {
+	if name == "" {
+		return errors.New("name must not be empty")
+	}
+	if !isHTTPToken(name) {
+		return errors.New("name must be a valid HTTP header token")
+	}
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return errors.New("value must not contain CR, LF or NUL")
+	}
+	switch {
+	case strings.EqualFold(name, "Host"),
+		strings.EqualFold(name, "Content-Length"),
+		strings.EqualFold(name, "Transfer-Encoding"):
+		return fmt.Errorf("%s header is forbidden", name)
+	case hasAuth && strings.EqualFold(name, "Authorization"):
+		return errors.New("Authorization must not be set with auth")
+	}
+	return nil
+}
+
+// isHTTPToken reports whether s matches an RFC 7230 token.
+func isHTTPToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (t TransformConfig) validate() error {
@@ -339,15 +437,15 @@ func validateSourceURL(raw string) error {
 	return nil
 }
 
-// validateRedirectURL accepts only an http URL to a loopback host. Like
-// validateURL, its error never repeats the URL.
+// validateRedirectURL accepts only an http URL to a loopback host with an
+// explicit port. Like validateURL, its error never repeats the URL.
 func validateRedirectURL(raw string) error {
-	invalid := errors.New("must be an http URL to a loopback host, with a valid port and no whitespace")
+	invalid := errors.New("must be an http URL to a loopback host, with an explicit port and no whitespace")
 	parsed, err := parseValidatedURL(raw)
 	if err != nil {
 		return invalid
 	}
-	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) || parsed.Port() == "" {
 		return invalid
 	}
 	return nil
@@ -355,16 +453,24 @@ func validateRedirectURL(raw string) error {
 
 func parseValidatedURL(raw string) (*url.URL, error) {
 	// url.Parse allows spaces after the host, which would become part of a secret
-	// path or query.
-	if strings.ContainsFunc(raw, unicode.IsSpace) {
+	// path or query. Reject control characters, backslashes and fragments too.
+	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return nil, errors.New("invalid URL")
+	}
+	if strings.ContainsAny(raw, `\#`) {
 		return nil, errors.New("invalid URL")
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Opaque != "" || parsed.User != nil || parsed.Fragment != "" {
+		return nil, errors.New("invalid URL")
+	}
+	host := parsed.Hostname()
+	if host == "" || strings.HasSuffix(host, ".") {
 		return nil, errors.New("invalid URL")
 	}
 	if port := parsed.Port(); port != "" {
-		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 || strconv.FormatUint(number, 10) != port {
 			return nil, errors.New("invalid URL")
 		}
 	}
@@ -376,7 +482,7 @@ func isLoopbackHost(host string) bool {
 		return true
 	}
 	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.IsLoopback()
+	return err == nil && addr.IsLoopback() && addr.Zone() == ""
 }
 
 // validatePackagePath accepts a slash-separated path to a file that stays inside

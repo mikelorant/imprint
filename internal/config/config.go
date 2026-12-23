@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -34,6 +36,10 @@ const (
 // or query in it. The match runs to the end of the message, because a YAML
 // string can hold newlines.
 var echoedURL = regexp.MustCompile(`(?is)((?:field|mapping key) "?)[^\n]*[/?].*|(?:https?:|://).*`)
+
+// echoedYAMLValue matches backtick-quoted scalar values in yaml.v3 decode
+// errors so plain secrets under wrong-typed fields are not echoed.
+var echoedYAMLValue = regexp.MustCompile("`[^`]*`")
 
 const (
 	defaultTransformType = "identity"
@@ -75,8 +81,9 @@ type Config struct {
 }
 
 // SourceConfig says where input comes from. Path, Command, Args and the HTTP
-// source's URL, Headers, Query, Form and Auth credentials keep their ${VAR}
-// references; see ExpandEnv and ExpandURL.
+// source's URL, Headers, Query, Form, JSON string leaves and Auth ClientID,
+// ClientSecret, AuthorizeParams and TokenParams keep their ${VAR} references;
+// see ExpandEnv, ExpandURL and ExpandHTTP.
 type SourceConfig struct {
 	Type     string            `yaml:"type"`
 	Path     string            `yaml:"path,omitempty"`
@@ -177,13 +184,16 @@ func Load(packageDir string) (Config, error) {
 	return cfg, nil
 }
 
-// redactURLs returns err, or a copy of its message with URLs cut out.
+// redactURLs returns err, or a copy of its message with URLs and YAML scalar
+// values cut out.
 func redactURLs(err error) error {
 	message := err.Error()
-	if !echoedURL.MatchString(message) {
+	redacted := echoedURL.ReplaceAllString(message, "${1}[redacted]")
+	redacted = echoedYAMLValue.ReplaceAllString(redacted, "`[redacted]`")
+	if redacted == message {
 		return err
 	}
-	return errors.New(echoedURL.ReplaceAllString(message, "${1}[redacted]"))
+	return errors.New(redacted)
 }
 
 // readFile returns pipeline.yaml, which must be a regular file of at most
@@ -238,8 +248,8 @@ func decode(data []byte) (Config, error) {
 }
 
 // checkNodes rejects what yaml.v3 would silently change: a fraction truncated
-// into an int and a null dropped from a list or turned into "" in a string map.
-// Only the nodes still show them.
+// into an int, a null dropped from a list or turned into "" in a string map,
+// and non-JSON values in source.json. Only the nodes still show them.
 func checkNodes(data []byte) error {
 	var nodes struct {
 		Version yaml.Node `yaml:"version"`
@@ -248,6 +258,7 @@ func checkNodes(data []byte) error {
 			Headers  yaml.Node `yaml:"headers"`
 			Query    yaml.Node `yaml:"query"`
 			Form     yaml.Node `yaml:"form"`
+			JSON     yaml.Node `yaml:"json"`
 			MaxBytes yaml.Node `yaml:"max_bytes"`
 			Auth     struct {
 				TokenParams     yaml.Node `yaml:"token_params"`
@@ -282,7 +293,7 @@ func checkNodes(data []byte) error {
 			continue
 		}
 		if value.ShortTag() != "!!int" {
-			return fmt.Errorf("line %d: %s: must be a whole number, got %q", field.node.Line, field.name, value.Value)
+			return fmt.Errorf("line %d: %s: must be a whole number", field.node.Line, field.name)
 		}
 	}
 	for _, list := range []struct {
@@ -312,6 +323,43 @@ func checkNodes(data []byte) error {
 		for i := 0; i+1 < len(content); i += 2 {
 			if isNull(resolveAlias(content[i+1])) {
 				return fmt.Errorf("line %d: %s: value must not be null", content[i+1].Line, m.name)
+			}
+		}
+	}
+	if !nodes.Source.JSON.IsZero() {
+		if err := checkJSONNode(&nodes.Source.JSON, "source.json"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkJSONNode rejects non-string map keys and NaN/Inf floats in source.json.
+func checkJSONNode(node *yaml.Node, field string) error {
+	node = resolveAlias(node)
+	switch node.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := resolveAlias(node.Content[i])
+			if key.ShortTag() != "!!str" {
+				return fmt.Errorf("line %d: %s: map keys must be strings", key.Line, field)
+			}
+			if err := checkJSONNode(node.Content[i+1], field); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		for _, entry := range node.Content {
+			if err := checkJSONNode(entry, field); err != nil {
+				return err
+			}
+		}
+	case yaml.ScalarNode:
+		if node.ShortTag() == "!!float" {
+			f, err := strconv.ParseFloat(strings.TrimPrefix(node.Value, "+"), 64)
+			lower := strings.ToLower(strings.TrimLeft(node.Value, "+-"))
+			if lower == ".nan" || lower == ".inf" || (err == nil && (math.IsNaN(f) || math.IsInf(f, 0))) {
+				return fmt.Errorf("line %d: %s: NaN and Inf are not valid JSON numbers", node.Line, field)
 			}
 		}
 	}
