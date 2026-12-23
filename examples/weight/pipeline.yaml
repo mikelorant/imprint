@@ -1,0 +1,53 @@
+version: 1
+name: weight
+
+source:
+  type: http
+  url: https://wbsapi.withings.net/measure
+  method: POST
+  form:
+    action: getmeas
+    meastypes: "1"
+    category: "1"
+  timeout: 15s
+  auth:
+    type: oauth2
+    name: withings
+    client_id: "${WITHINGS_CLIENT_ID}"
+    client_secret: "${WITHINGS_CLIENT_SECRET}"
+    authorize_url: https://account.withings.com/oauth2_user/authorize2
+    token_url: https://wbsapi.withings.net/v2/oauth2
+    redirect_url: http://127.0.0.1:9876/callback
+    scope: user.metrics
+    token_params:
+      action: requesttoken
+    token_root: body
+    token_status_field: status
+    token_status_ok: 0
+    client_auth: body
+    pkce: false
+
+transform:
+  type: jq
+  file: transform.jq
+
+render:
+  type: html
+  backend: webengine
+  template: index.html
+  width: 800
+  height: 480
+  javascript: true
+  timeout: 15s
+
+encode:
+  format: png
+  bit_depth: 2
+  palette: ["#ffffff", "#aaaaaa", "#555555", "#000000"]
+  dithering: none
+  overflow: error
+
+destination:
+  type: http
+  url: https://trmnl.com/api/plugin_settings/bebd7bf2-26b7-4d47-a25e-49f81016261b/image
+  timeout: 15s
