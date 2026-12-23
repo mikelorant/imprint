@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mikelorant/imprint/internal/pipeline"
+	"github.com/mikelorant/imprint/internal/source"
 )
 
 func TestHTTPGetFetch(t *testing.T) {
@@ -224,8 +225,59 @@ encode:
 
 	_, err := pipeline.Fetch(context.Background(), pipeline.Options{PackageDir: pkg})
 	assertStage(t, err, pipeline.StageAcquire)
+	if !errors.Is(err, source.ErrTooLarge) {
+		t.Fatalf("error = %v, want source.ErrTooLarge", err)
+	}
 	if strings.Contains(err.Error(), srv.URL) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("error leaked URL or secret: %v", err)
+	}
+}
+
+func TestHTTPCallerCanceled(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	pkg := newTestPackage(t, fmt.Sprintf(`version: 1
+name: http-cancel
+source:
+  type: http
+  url: %s/wait
+  timeout: 5s
+transform:
+  type: identity
+render:
+  type: html
+  backend: webengine
+  template: index.html
+  width: 64
+  height: 48
+  timeout: 10s
+encode:
+  format: png
+  palette: ["#ffffff", "#aaaaaa", "#555555", "#000000"]
+`, srv.URL))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := pipeline.Fetch(ctx, pipeline.Options{PackageDir: pkg})
+		errCh <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("server handler did not start")
+	}
+	cancel()
+	err := <-errCh
+	assertStage(t, err, pipeline.StageAcquire)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
 
@@ -330,7 +382,8 @@ encode:
 	}
 }
 
-func TestHTTPAuthNotWired(t *testing.T) {
+func TestHTTPAuthNotLoggedIn(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -370,8 +423,9 @@ encode:
 		EnvLookup:  mapEnv(map[string]string{"CLIENT_SECRET": secretClient}),
 	})
 	assertStage(t, err, pipeline.StageAcquire)
-	if !strings.Contains(err.Error(), "login support not wired yet") {
-		t.Fatalf("error = %v, want 'login support not wired yet'", err)
+	wantCmd := "imprint auth login " + pkg
+	if !strings.Contains(err.Error(), wantCmd) {
+		t.Fatalf("error = %v, want %q", err, wantCmd)
 	}
 	if strings.Contains(err.Error(), srv.URL) || strings.Contains(err.Error(), secretClient) {
 		t.Fatalf("error leaked URL or secret: %v", err)

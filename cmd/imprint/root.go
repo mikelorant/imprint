@@ -52,6 +52,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 		newRenderCmd(env),
 		newPreviewCmd(env),
 		newRunCmd(env),
+		newAuthCmd(env),
 	)
 
 	return root

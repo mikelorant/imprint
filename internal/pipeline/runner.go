@@ -182,7 +182,7 @@ func renderWithConfig(ctx context.Context, opts Options, cfg config.Config) (enc
 }
 
 func fetch(ctx context.Context, opts Options, cfg config.Config) ([]byte, error) {
-	src, err := buildSource(opts, cfg.Source, envLookup(opts))
+	src, err := buildSource(ctx, opts, cfg.Source, envLookup(opts))
 	if err != nil {
 		return nil, err
 	}

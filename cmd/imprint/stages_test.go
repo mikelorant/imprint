@@ -561,7 +561,7 @@ func TestFetchAndTransformRespectCanceledContext(t *testing.T) {
 }
 
 func TestUnsupportedCommandsAbsent(t *testing.T) {
-	for _, name := range []string{"publish", "auth"} {
+	for _, name := range []string{"publish"} {
 		code, stdout, stderr := runCLIWithInput(t, "", name)
 		if code != exitError || len(stdout) != 0 || !strings.Contains(stderr, "unknown command") {
 			t.Fatalf("%s: exit=%d stdout=%q stderr=%q", name, code, string(stdout), stderr)

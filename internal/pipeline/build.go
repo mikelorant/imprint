@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -47,7 +48,7 @@ func sourceMaxBytes(cfg config.SourceConfig) int64 {
 
 // buildSource constructs the Acquire stage. When opts.FixturePath is set it
 // returns a file source for the fixture without touching or expanding cfg.
-func buildSource(opts Options, cfg config.SourceConfig, lookup func(string) (string, bool)) (source.Source, error) {
+func buildSource(ctx context.Context, opts Options, cfg config.SourceConfig, lookup func(string) (string, bool)) (source.Source, error) {
 	if opts.FixturePath != "" {
 		return buildFixtureSource(opts.PackageDir, opts.FixturePath)
 	}
@@ -76,7 +77,7 @@ func buildSource(opts Options, cfg config.SourceConfig, lookup func(string) (str
 		}
 		return source.Exec{Root: opts.PackageDir, Command: command, Args: args, MaxBytes: maxBytes}, nil
 	case "http":
-		return buildHTTPSource(cfg, lookup)
+		return buildHTTPSource(ctx, opts, cfg, lookup)
 	default:
 		return nil, stageErr(StageAcquire, fmt.Errorf("unsupported source type %q", cfg.Type))
 	}
