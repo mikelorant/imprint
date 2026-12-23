@@ -159,7 +159,17 @@ func (h HTTP) Fetch(ctx context.Context) ([]byte, error) {
 		secrets.addChangedHeaders(beforeHeaders, req.Header)
 	}
 
+	if err := validateHeaders(req.Header); err != nil {
+		return nil, err
+	}
+	// Clear GetBody again in case Authorize restored it; combined with
+	// DisableKeepAlives below this keeps net/http from replaying the request.
+	req.GetBody = nil
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
 	client := &http.Client{
+		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -258,7 +268,11 @@ func (s *secretCollector) add(minLength int, values ...string) {
 
 func (s *secretCollector) addEncoded(minLength int, values ...string) {
 	for _, value := range values {
-		s.add(minLength, value, url.QueryEscape(value), url.PathEscape(value))
+		s.add(minLength, value, url.QueryEscape(value), url.PathEscape(value), strings.ReplaceAll(value, "/", `\/`))
+		if encoded, err := json.Marshal(value); err == nil && len(encoded) >= 2 {
+			escaped := string(encoded[1 : len(encoded)-1])
+			s.add(minLength, escaped, strings.ReplaceAll(escaped, "/", `\/`))
+		}
 	}
 }
 
@@ -301,8 +315,10 @@ func (s *secretCollector) addChangedHeaders(before, after http.Header) {
 }
 
 func (s *secretCollector) addJSON(raw []byte) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var parsed any
-	if json.Unmarshal(raw, &parsed) != nil {
+	if dec.Decode(&parsed) != nil {
 		return
 	}
 	var walk func(v any)
@@ -310,17 +326,67 @@ func (s *secretCollector) addJSON(raw []byte) {
 		switch x := v.(type) {
 		case string:
 			s.addEncoded(httpMinSecretSegment, x)
+		case json.Number:
+			s.add(httpMinSecretSegment, x.String())
 		case []any:
 			for _, elem := range x {
 				walk(elem)
 			}
 		case map[string]any:
-			for _, elem := range x {
+			for k, elem := range x {
+				s.addEncoded(httpMinSecretSegment, k)
 				walk(elem)
 			}
 		}
 	}
 	walk(parsed)
+}
+
+func validateHeaders(headers http.Header) error {
+	for name, values := range headers {
+		if !validHeaderName(name) {
+			return errors.New("fetch over http: invalid header name")
+		}
+		for _, value := range values {
+			if !validHeaderValue(value) {
+				return errors.New("fetch over http: invalid header value")
+			}
+		}
+	}
+	return nil
+}
+
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		if !isTokenChar(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTokenChar(c byte) bool {
+	if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	}
+	return false
+}
+
+func validHeaderValue(value string) bool {
+	for i := range len(value) {
+		c := value[i]
+		if (c < ' ' && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *secretCollector) list() []string {

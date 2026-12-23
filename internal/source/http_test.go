@@ -558,3 +558,213 @@ func TestHTTPFetchDefaultTimeout(t *testing.T) {
 		t.Errorf("DefaultHTTPTimeout = %v, want 15s", DefaultHTTPTimeout)
 	}
 }
+
+func TestHTTPFetchDoesNotReplayGETOnClosedConnection(t *testing.T) {
+	var requests atomic.Int32
+	src := newHTTPSource(t, func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "ok")
+		case 2:
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "replayed")
+		}
+	})
+
+	got, err := src.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("first Fetch: %v", err)
+	}
+	if string(got) != "ok" {
+		t.Fatalf("first body = %q, want ok", got)
+	}
+
+	got, err = src.Fetch(context.Background())
+	if err == nil {
+		t.Fatalf("second Fetch succeeded with %q, want error", got)
+	}
+	requireNoHTTPSecret(t, err)
+	if n := requests.Load(); n != 2 {
+		t.Errorf("requests = %d, want 2 (no replay)", n)
+	}
+}
+
+func TestHTTPFetchRedactsJSONEscapedSecretEchoes(t *testing.T) {
+	for name, test := range map[string]struct {
+		src  HTTP
+		echo string
+		leak string
+	}{
+		"header slash and ampersand": {
+			src:  HTTP{Headers: map[string]string{"X-Token": "tok/with+plus=eq&amp"}},
+			echo: `tok\/with+plus=eq\u0026amp`,
+			leak: "with+plus",
+		},
+		"query angle brackets": {
+			src:  HTTP{Query: map[string]string{"q": "qry/with+plus=eq<tag>"}},
+			echo: `qry/with+plus=eq\u003ctag\u003e`,
+			leak: "with+plus",
+		},
+		"json ampersand": {
+			src:  HTTP{JSON: map[string]any{"secret": "jsn/with+plus=eq&end"}},
+			echo: `jsn/with+plus=eq\u0026end`,
+			leak: "with+plus",
+		},
+		"header slash only": {
+			src:  HTTP{Headers: map[string]string{"X-Token": "abcd/efgh"}},
+			echo: `bad: abcd\/efgh`,
+			leak: "abcd",
+		},
+		"header quote and backslash": {
+			src:  HTTP{Headers: map[string]string{"X-Token": `tok"quote\slash`}},
+			echo: `tok\"quote\\slash`,
+			leak: "quote",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := newHTTPSource(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, test.echo)
+			})
+			src.Headers = test.src.Headers
+			src.Query = test.src.Query
+			src.JSON = test.src.JSON
+
+			_, err := src.Fetch(context.Background())
+			requireNoHTTPSecret(t, err)
+			if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(test.leak)) {
+				t.Errorf("error reveals %q: %v", test.leak, err)
+			}
+		})
+	}
+}
+
+func TestHTTPFetchRedactsJSONNumbersAndKeys(t *testing.T) {
+	for name, test := range map[string]struct {
+		echo string
+		leak string
+	}{
+		"numeric value": {echo: "bad pin 9876543210", leak: "9876543210"},
+		"map key":       {echo: "invalid key mysecretkey", leak: "mysecretkey"},
+		"map value":     {echo: "invalid value val12345", leak: "val12345"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := newHTTPSource(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, test.echo)
+			})
+			src.JSON = map[string]any{"pin": 9876543210, "mysecretkey": "val12345"}
+
+			_, err := src.Fetch(context.Background())
+			requireNoHTTPSecret(t, err)
+			if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(test.leak)) {
+				t.Errorf("error reveals %q: %v", test.leak, err)
+			}
+		})
+	}
+}
+
+func TestHTTPFetchRejectsInvalidHeadersWithoutName(t *testing.T) {
+	for name, test := range map[string]struct {
+		headers map[string]string
+		auth    func(context.Context, *http.Request) error
+		want    string
+		forbid  []string
+	}{
+		"invalid name in Headers": {
+			headers: map[string]string{"Bad Header Secret": "hdrval"},
+			want:    "fetch over http: invalid header name",
+			forbid:  []string{"Bad Header Secret", "hdrval"},
+		},
+		"invalid value in Headers": {
+			headers: map[string]string{"X-Secret": "bad\r\nhdrval"},
+			want:    "fetch over http: invalid header value",
+			forbid:  []string{"X-Secret", "bad", "hdrval"},
+		},
+		"invalid name from Authorize": {
+			auth: func(_ context.Context, req *http.Request) error {
+				req.Header["Bad Auth Header"] = []string{"authval"}
+				return nil
+			},
+			want:   "fetch over http: invalid header name",
+			forbid: []string{"Bad Auth Header", "authval"},
+		},
+		"invalid value from Authorize": {
+			auth: func(_ context.Context, req *http.Request) error {
+				req.Header["X-Auth-Secret"] = []string{"bad\x7fauthval"}
+				return nil
+			},
+			want:   "fetch over http: invalid header value",
+			forbid: []string{"X-Auth-Secret", "bad", "authval"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var called atomic.Bool
+			src := newHTTPSource(t, func(http.ResponseWriter, *http.Request) {
+				called.Store(true)
+			})
+			src.Headers = test.headers
+			src.Authorize = test.auth
+
+			_, err := src.Fetch(context.Background())
+			requireNoHTTPSecret(t, err)
+			if err.Error() != test.want {
+				t.Errorf("error = %q, want %q", err, test.want)
+			}
+			for _, s := range test.forbid {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("error reveals %q: %v", s, err)
+				}
+			}
+			if called.Load() {
+				t.Error("request was sent with invalid header")
+			}
+		})
+	}
+}
+
+func TestHTTPFetchClearsGetBodyAfterAuthorize(t *testing.T) {
+	var requests atomic.Int32
+	var getBodyCalled atomic.Bool
+	src := newHTTPSource(t, func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "replayed")
+	})
+	src.JSON = map[string]any{"secret": httpSecretJSON}
+	src.Authorize = func(_ context.Context, req *http.Request) error {
+		req.GetBody = func() (io.ReadCloser, error) {
+			getBodyCalled.Store(true)
+			return io.NopCloser(strings.NewReader(`{"replayed":true}`)), nil
+		}
+		return nil
+	}
+
+	got, err := src.Fetch(context.Background())
+	if err == nil {
+		t.Fatalf("Fetch succeeded with %q, want error", got)
+	}
+	requireNoHTTPSecret(t, err)
+	if getBodyCalled.Load() {
+		t.Error("req.GetBody set by Authorize was called")
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1 (no replay)", n)
+	}
+}
