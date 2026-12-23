@@ -293,12 +293,33 @@ func runEncode(ctx context.Context, opts Options, cfg config.Config, img image.I
 	return artifact, nil
 }
 
+func ensureDebugDir(dir string) error {
+	if info, err := os.Lstat(dir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("debug dir: symlink not allowed: %s", dir)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("debug dir: not a directory: %s", dir)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("debug dir: permissions %04o are too permissive (want 0700 or stricter): %s", info.Mode().Perm(), dir)
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("debug dir: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("debug dir: %w", err)
+	}
+	return nil
+}
+
 func writeDebug(dir, name string, data []byte) (err error) {
 	if dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("debug dir: %w", err)
+	if err := ensureDebugDir(dir); err != nil {
+		return err
 	}
 	path := filepath.Join(dir, name)
 	tmp, err := os.CreateTemp(dir, "."+name+".tmp-*")

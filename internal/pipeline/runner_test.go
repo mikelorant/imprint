@@ -674,3 +674,45 @@ func TestRunFileDestinationContainment(t *testing.T) {
 		GeneratedAt: &genAt,
 	}, false, ""), pipeline.StageDeliver)
 }
+
+func TestRenderRejectsUnsafeDebugDir(t *testing.T) {
+	dir := newTestPackage(t, minimalYAML)
+	genAt := time.Unix(1796083200, 0).UTC()
+
+	t.Run("rejects symlink", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "debug-link")
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+		_, err := pipeline.Render(context.Background(), pipeline.Options{
+			PackageDir:  dir,
+			GeneratedAt: &genAt,
+			DebugDir:    link,
+		})
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("expected symlink debug dir error, got %v", err)
+		}
+	})
+
+	t.Run("rejects overly permissive dir", func(t *testing.T) {
+		wide := filepath.Join(t.TempDir(), "wide-debug")
+		if err := os.Mkdir(wide, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(wide, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := pipeline.Render(context.Background(), pipeline.Options{
+			PackageDir:  dir,
+			GeneratedAt: &genAt,
+			DebugDir:    wide,
+		})
+		if err == nil || !strings.Contains(err.Error(), "permissive") {
+			t.Fatalf("expected permissive debug dir error, got %v", err)
+		}
+	})
+}

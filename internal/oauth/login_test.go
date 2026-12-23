@@ -744,10 +744,16 @@ func TestParsePastedInputSchemelessAndDuplicates(t *testing.T) {
 	}{
 		{"schemeless bad state", "127.0.0.1:9876/callback?code=abc&state=wrong", true, ""},
 		{"schemeless missing state", "127.0.0.1:9876/callback?code=abc", true, ""},
+		{"schemeless state only", "127.0.0.1:9876/callback?state=wrong", true, ""},
+		{"schemeless error param", "127.0.0.1:9876/callback?error=access_denied", true, ""},
 		{"schemeless valid state", "127.0.0.1:9876/callback?code=abc&state=" + expectedState, false, "abc"},
 		{"duplicate state with scheme", "http://127.0.0.1:9876/callback?code=abc&state=" + expectedState + "&state=other", true, ""},
 		{"duplicate code with scheme", "http://127.0.0.1:9876/callback?code=abc&code=def&state=" + expectedState, true, ""},
 		{"raw code", "plain-auth-code", false, "plain-auth-code"},
+		{"bare code with question mark", "bare_abc?def", false, "bare_abc?def"},
+		{"bare code with slash and question mark", "bare_4/0AfJohX?xyz", false, "bare_4/0AfJohX?xyz"},
+		{"bare code with non-callback query", "bare_code?foo=bar", false, "bare_code?foo=bar"},
+		{"bare code with invalid percent escape", "bare_code?bad%zz", false, "bare_code?bad%zz"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parsePastedInput(tc.input, expectedState, newSecretCollector())

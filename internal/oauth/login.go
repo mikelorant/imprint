@@ -423,17 +423,22 @@ func displayTokenURL(raw string) string {
 }
 
 func parsePastedInput(raw, expectedState string, secrets *secretCollector) (string, error) {
-	rawURL := raw
-	isURL := strings.Contains(raw, "://")
-	if !isURL && strings.Contains(raw, "?") {
-		rawURL = "http://" + raw
-		isURL = true
-	}
-	if isURL {
-		u, err := url.Parse(rawURL)
+	var u *url.URL
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
 		if err != nil {
 			return "", errors.New("oauth: pasted callback URL could not be parsed")
 		}
+		u = parsed
+	} else if strings.Contains(raw, "?") {
+		if parsed, err := url.Parse("http://" + raw); err == nil {
+			q := parsed.Query()
+			if q.Has("code") || q.Has("state") || q.Has("error") {
+				u = parsed
+			}
+		}
+	}
+	if u != nil {
 		q := u.Query()
 		secrets.addEncoded(1, q["code"]...)
 		states := q["state"]
