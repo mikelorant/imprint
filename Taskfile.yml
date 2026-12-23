@@ -27,13 +27,16 @@ tasks:
       - go vet -tags {{.TAGS}} ./...
 
   render:
-    desc: Render a package-local document to a PNG with the spike CLI
+    desc: Render a package (default the feature probe) to a PNG
     vars:
-      DIR: '{{.DIR | default "testdata/probe/page"}}'
+      DIR: '{{.DIR | default "bin/probe"}}'
       HTML: '{{.HTML | default "index.html"}}'
       OUT: '{{.OUT | default "bin/render.png"}}'
     env:
       CGO_ENABLED: "0"
     cmds:
-      - mkdir -p "$(dirname '{{.OUT}}')"
+      # The default package is the probe pages plus the shared Roboto fonts.
+      - mkdir -p bin/probe/assets "$(dirname '{{.OUT}}')"
+      - cp testdata/probe/* bin/probe/
+      - cp examples/weight/assets/*.ttf bin/probe/assets/
       - go run -tags {{.TAGS}} ./cmd/spike -dir '{{.DIR}}' -html '{{.HTML}}' -out '{{.OUT}}' {{.CLI_ARGS}}

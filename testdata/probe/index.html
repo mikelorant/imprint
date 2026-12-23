@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { margin: 0; padding: 0; width: 800px; height: 480px; overflow: hidden; background: #ffffff; }
+  @font-face { font-family: ProbeRoboto; font-weight: 400; src: url(assets/Roboto-Regular.ttf); }
+  @font-face { font-family: ProbeRoboto; font-weight: 700; src: url(assets/Roboto-Bold.ttf); }
+  .box { position: absolute; width: 64px; height: 32px; }
+  #absolute { position: absolute; left: 700px; top: 400px; width: 40px; height: 40px; background: #000000; }
+  #flex { position: absolute; left: 0; top: 64px; width: 800px; height: 32px; display: flex; justify-content: space-between; align-items: flex-end; }
+  #flex div { width: 100px; height: 16px; background: #000000; }
+  .text { position: absolute; left: 16px; font: 400 32px/40px ProbeRoboto, serif; color: #000000; white-space: nowrap; }
+  #plot { position: absolute; left: 16px; top: 272px; width: 400px; height: 180px; }
+</style>
+</head>
+<body>
+  <div id="css" class="box"></div>
+  <div id="flex"><div></div><div></div><div></div></div>
+  <div id="dom" class="box" style="left: 16px; top: 112px"></div>
+  <div id="external" class="box" style="left: 96px; top: 112px"></div>
+  <div class="text" style="top: 160px">Roboto Regular 80.1 kg</div>
+  <div class="text" style="top: 208px; font-weight: 700">Roboto Bold 80.1 kg</div>
+  <div id="plot"></div>
+  <div id="absolute"></div>
+  <script>
+    document.getElementById("dom").style.background = "#000000";
+
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("width", "400");
+    svg.setAttribute("height", "180");
+    svg.setAttribute("viewBox", "0 0 400 180");
+    function path(d, fill, stroke) {
+      var p = document.createElementNS(ns, "path");
+      p.setAttribute("d", d);
+      p.setAttribute("fill", fill);
+      p.setAttribute("stroke", stroke);
+      p.setAttribute("stroke-width", "1");
+      svg.appendChild(p);
+    }
+    path("M0 0H100V100H0Z", "#000000", "none");
+    path("M120 90.5H380", "none", "#000000");
+    path("M120 160L250 20L380 120", "none", "#000000");
+    document.getElementById("plot").appendChild(svg);
+  </script>
+  <script src="probe.js"></script>
+</body>
+</html>
