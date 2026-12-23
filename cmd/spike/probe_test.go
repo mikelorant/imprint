@@ -615,6 +615,8 @@ func TestProbeUndetectedFailures(t *testing.T) {
 		"file: script":                 {"index.html": `<script src="file:///no.js"></script>`},
 		"file: image and stylesheet":   {"index.html": `<link rel="stylesheet" href="file:///no.css"><img src="file:///no.png">`},
 		"inline event handler ignored": {"index.html": `<body onload="missing()"></body>`},
+		"window.onload ignored":        {"index.html": `<script>window.onload = function () { missing(); };</script>`},
+		"missing inline @import":       {"index.html": `<style>@import url(no.css);</style>`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := render(context.Background(), renderOptions{

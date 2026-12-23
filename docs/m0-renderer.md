@@ -62,15 +62,15 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 65 pass, 20 skip; golden image identical |
-| linux/arm64 | Not run since renders became strict; before that, 37 pass, 10 skip and an identical golden image |
+| darwin/arm64 | 65 pass, 22 skip; golden image identical |
+| linux/arm64 | 65 pass, 20 skip and an identical golden image, before the last two probe cases were added |
 | linux/amd64 | Built only, not run |
 
 Ten skips are the engine findings for ES modules, stylesheet-relative font
 URLs, inline `@import` and the source-map file read (`file:` URL and relative
 path, each from an external script, an inline script and `eval`, and an
-absolute path from an external script). The other ten are the failures that go
-undetected (below).
+absolute path from an external script). The other twelve are the tested
+failures that go undetected (below).
 
 ### Comparison with the legacy renderer
 
@@ -87,7 +87,8 @@ stipple and month boundaries are identical.
 | `<script>`, `fetch()` and XHR load only over `http(s)`, not from files | Serve the package from `http://package.invalid/` through `Engine.Fetcher` and `Engine.Client` |
 | External ES modules never load with `webengine_nonet`, and the engine reports success | Use classic scripts; any module script fails the run |
 | `@font-face` URLs in an external stylesheet resolve against the document | Keep the stylesheet at the package root |
-| `@import` in an inline `<style>` is not loaded | Use `<link>` |
+| `@import` in an inline `<style>` is not loaded, even if missing, and nothing reports it | Use `<link>` |
+| `window.onload = …`, `onload = …`, `document.onreadystatechange = …` and `<body onload>` handlers never run, and nothing reports it | Use `addEventListener("load", …)` |
 | SVG has no `<text>` or `<pattern>` (engine README) | HTML labels; a 4x4 PNG tile for the stipple |
 | SVG rasters above 250,000 pixels are drawn smaller and stretched; the plot is 254,848 | Draw shapes as whole-pixel boxes, no SVG |
 | Text layout does not match the legacy hinted, whole-pixel advances | One box per character |
@@ -129,15 +130,18 @@ fetcher would miss `eval`. `goja` is not patched.
 ### What fails the run
 
 Script errors and missing assets fail the run: `render` returns an error, and
-the command exits non-zero and writes no image. It fails on:
+the command exits non-zero and writes no image. An image already at `-out` from
+an earlier run stays there, so consumers must check the exit status. It fails
+on:
 
 - any diagnostic of the engine's own (`engine: …` in the log): a syntax error,
   an exception from a script, timer, event listener, XHR handler, worker or
-  iframe, an interrupted script, the timer-job cap, an oversized script, or
-  any module script;
-- any URL the fetcher did not serve: a missing, oversized or external script,
-  stylesheet, `@import`, font, image, background image, iframe or `fetch()`,
-  and every method but GET;
+  iframe (but not from a timer inside a worker), an interrupted script, the
+  timer-job cap, an oversized script, or any module script;
+- any URL the engine asked the fetcher for and was not served: a missing,
+  oversized or external script, stylesheet, `@import` in an external
+  stylesheet, font, image, background image, iframe or `fetch()`, and every
+  method but GET. Some references are never asked for (below);
 - a render that lasts as long as the script budget, because the engine then
   drops the remaining scripts and timers without a diagnostic;
 - the whole render deadline, or an output of the wrong size.
@@ -167,12 +171,28 @@ The run succeeds, with nothing in the log, after any of these.
   the text falls back silently;
 - a `data:` or `file:` URL in `<script src>`, which does not run;
 - a `file:` stylesheet or image, which does not load;
-- an inline handler such as `<body onload="…">`, which never runs.
+- an inline handler such as `<body onload="…">`, which never runs;
+- a handler assigned as `window.onload = …`, which **never runs**: a page that
+  draws from it comes out blank and passes;
+- a missing `@import` in an inline `<style>`, which is never requested.
+
+Seen with the built command but not covered by a test:
+
+- `onload = …`, `document.body.onload = …` and
+  `document.onreadystatechange = …` handlers, which never run either;
+- an exception in a `setTimeout` callback inside a worker;
+- a `<link rel="stylesheet">` added by a script: a missing one is never
+  requested;
+- a missing file named only by `srcset`, `list-style-image`, `border-image`,
+  `content: url()` on `::before`, SVG `<image>`, a video `poster`, `<object>`
+  or `<input type="image">`: it is never requested;
+- a `data:` stylesheet, which is ignored;
+- script requests past the first 100, which are rejected: a promise rejects and
+  XHR fires `onerror`.
 
 Read from the engine source but not tested: it also silently skips a font
-whose `format()` it does not support and raster images past the first 40,
-truncates oversized stylesheets and fonts, and rejects requests from scripts
-past the first 100, which only a promise reports.
+whose `format()` it does not support and raster images past the first 40, and
+truncates oversized stylesheets and fonts.
 
 So a successful run does not prove the page is complete. Check the image.
 
