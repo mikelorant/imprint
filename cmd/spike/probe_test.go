@@ -295,32 +295,48 @@ func TestProbePathEscapeBlocked(t *testing.T) {
 	}
 }
 
-// The script parser loads a file: source map itself, outside packageFetcher.
-// The marker in a stack trace proves a file outside the package was read.
+// The script parser loads a source map itself, outside packageFetcher, when
+// sourceMappingURL is a file: URL or a relative path (resolved from the working
+// directory). The marker in a stack trace proves a file outside the package was
+// read.
 func TestProbeSourceMapEscape(t *testing.T) {
 	const marker = "LEAKED-OUTSIDE-PACKAGE"
 	outside := writeFiles(t, map[string]string{
 		"outside.map": `{"version":3,"sources":["` + marker + `"],"names":[],"mappings":"AAAA"}`,
 	})
-	script := `console.log("ran " + new Error().stack)
-//# sourceMappingURL=file://` + filepath.ToSlash(filepath.Join(outside, "outside.map"))
+	mapFile := filepath.Join(outside, "outside.map")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(wd, mapFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	for name, files := range map[string]map[string]string{
-		"external script": {"index.html": `<script src="s.js"></script>`, "s.js": script},
-		"eval":            {"index.html": fmt.Sprintf(`<script>eval(%q);</script>`, script)},
+	for form, mapURL := range map[string]string{
+		"file URL":      "file://" + filepath.ToSlash(mapFile),
+		"relative path": filepath.ToSlash(relative),
 	} {
-		t.Run(name, func(t *testing.T) {
-			res := renderPackage(t, writeFiles(t, files), "index.html")
-			log := strings.Join(res.Log, "\n")
-			// Without this, a script that never ran would look like a fix.
-			if !strings.Contains(log, "ran ") {
-				t.Fatalf("script did not run; log: %q", res.Log)
-			}
-			if strings.Contains(log, marker) {
-				t.Skipf("FINDING: sourceMappingURL=file: reads a file outside the package; "+
-					"deferred by the user, to be fixed as an M1 gate; log: %q", res.Log)
-			}
-		})
+		script := `console.log("ran " + new Error().stack)
+//# sourceMappingURL=` + mapURL
+		for kind, files := range map[string]map[string]string{
+			"external script": {"index.html": `<script src="s.js"></script>`, "s.js": script},
+			"eval":            {"index.html": fmt.Sprintf(`<script>eval(%q);</script>`, script)},
+		} {
+			t.Run(form+"/"+kind, func(t *testing.T) {
+				res := renderPackage(t, writeFiles(t, files), "index.html")
+				log := strings.Join(res.Log, "\n")
+				// Without this, a script that never ran would look like a fix.
+				if !strings.Contains(log, "ran ") {
+					t.Fatalf("script did not run; log: %q", res.Log)
+				}
+				if strings.Contains(log, marker) {
+					t.Skipf("FINDING: sourceMappingURL %s reads a file outside the package; "+
+						"deferred by the user, to be fixed as an M1 gate; log: %q", form, res.Log)
+				}
+			})
+		}
 	}
 }
 

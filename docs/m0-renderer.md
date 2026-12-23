@@ -62,13 +62,13 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 37 pass, 5 skip |
-| linux/arm64 | 37 pass, 5 skip; golden image identical (0 pixels differ) |
+| darwin/arm64 | 37 pass, 7 skip |
+| linux/arm64 | 37 pass, 7 skip; golden image identical (0 pixels differ) |
 | linux/amd64 | Built only, not run |
 
-The five skips are the engine findings for ES modules, stylesheet-relative
-font URLs, inline `@import` and the source-map file read (external script and
-`eval`).
+The seven skips are the engine findings for ES modules, stylesheet-relative
+font URLs, inline `@import` and the source-map file read (`file:` URL and
+relative path, each from an external script and `eval`).
 
 ### Comparison with the legacy renderer
 
@@ -96,9 +96,11 @@ stipple and month boundaries are identical.
 ### Scripts can open files outside the package
 
 **Packages must be trusted.** The engine's JavaScript parser (`goja`) loads
-the source map named by a `//# sourceMappingURL=file://…` comment with its
-own file read. That bypasses `Engine.Fetcher`, `Engine.Client` and `os.Root`,
-in external scripts, inline scripts and `eval` strings alike.
+the source map named by a `//# sourceMappingURL=…` comment with its own file
+read when the value is a `file:` URL or relative path (such as `../../x.map`,
+resolved from the working directory). That bypasses `Engine.Fetcher`,
+`Engine.Client` and `os.Root`, in external scripts, inline scripts and `eval`
+strings alike.
 
 - Any file the process can read is opened. Its contents reach the page (in
   stack traces) only if it parses as a source map.
