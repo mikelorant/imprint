@@ -102,6 +102,12 @@ func TestWeightTransformRejectsUnusableInput(t *testing.T) {
 		"raw HTTP envelope": `{"status": 0, "body": {"measuregrps": []}}`,
 		"missing value":     `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "unit": 0}]}]}`,
 		"missing unit":      `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "value": 80}]}]}`,
+		"missing date":      `{"measuregrps": [{"measures": [{"type": 1, "value": 80, "unit": 0}]}]}`,
+		"string date":       `{"measuregrps": [{"date": "2026", "measures": [{"type": 1, "value": 80, "unit": 0}]}]}`,
+		"string value":      `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "value": "80", "unit": 0}]}]}`,
+		"repeated string":   `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "value": "8", "unit": 1}]}]}`,
+		"string unit":       `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "value": 80, "unit": "0"}]}]}`,
+		"infinite weight":   `{"measuregrps": [{"date": 1, "measures": [{"type": 1, "value": 80, "unit": 400}]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			input, err := DecodeJSON([]byte(data))

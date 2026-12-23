@@ -53,6 +53,10 @@ func TestJQRejectsRunFailures(t *testing.T) {
 		"error":           `error("boom")`,
 		"error after one": `1, error("boom")`,
 		"halt":            "halt",
+		"NaN":             "nan",
+		"infinite":        "infinite",
+		"nested NaN":      "[1, {a: nan}]",
+		"nested infinite": "{a: [-infinite]}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := mustJQ(t, program).Transform(context.Background(), nil); err == nil {
@@ -63,12 +67,20 @@ func TestJQRejectsRunFailures(t *testing.T) {
 }
 
 func TestJQStopsWhenContextEnds(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+	for name, program := range map[string]string{
+		"running program": "until(false; .)",
+		// Two to the power of 60 leaves in 60 shared arrays.
+		"walking result": "reduce range(60) as $i (0; [., .])",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
 
-	_, err := mustJQ(t, "until(false; .)").Transform(ctx, nil)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("got %v, want context.DeadlineExceeded", err)
+			_, err := mustJQ(t, program).Transform(ctx, nil)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want context.DeadlineExceeded", err)
+			}
+		})
 	}
 }
 

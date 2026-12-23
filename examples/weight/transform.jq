@@ -7,6 +7,12 @@
 #
 # Every weight reading is kept: the chart applies its own history window.
 
+# The chart silently drops a reading whose fields are not finite numbers, so
+# fail here instead.
+def finite($name):
+  if type == "number" and (isinfinite or isnan | not) then .
+  else error("\($name) is not a finite number") end;
+
 # A measure is value x 10^unit. Dividing for a negative unit keeps the nearest
 # number to the decimal, which multiplying by 0.001 and the like can miss.
 def kilograms:
@@ -18,10 +24,17 @@ def kilograms:
   readings: (
     [
       .measuregrps[]
-      | .date as $timestamp
-      | .measures[]
+      | . as $group
+      | (.measures // [])[]
       | select(.type == 1) # weight
-      | {timestamp: $timestamp, value: kilograms}
+      | {
+          timestamp: ($group.date | finite("date")),
+          value: (
+            {value: (.value | finite("value")), unit: (.unit | finite("unit"))}
+            | kilograms
+            | finite("weight")
+          )
+        }
     ]
     | sort_by(.timestamp)
   )
