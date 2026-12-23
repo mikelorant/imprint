@@ -110,7 +110,7 @@ func buildFixtureSource(packageDir, fixturePath string) (source.Source, error) {
 
 func buildTransform(packageDir string, cfg config.TransformConfig) (transform.Transformer, error) {
 	switch cfg.Type {
-	case "", "identity":
+	case "", "identity", "text":
 		return transform.Identity{}, nil
 	case "jq":
 		program := cfg.Expr

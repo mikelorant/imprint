@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mikelorant/imprint/internal/compose"
 	"github.com/mikelorant/imprint/internal/config"
@@ -75,7 +76,8 @@ func Fetch(ctx context.Context, opts Options) ([]byte, error) {
 	return fetch(ctx, opts, cfg)
 }
 
-// Transform runs Acquire, strict single-document JSON decoding and Transform.
+// Transform runs Acquire, decoding (strict single-document JSON, or raw UTF-8
+// text when transform.type is "text") and Transform.
 func Transform(ctx context.Context, opts Options) (any, error) {
 	cfg, err := loadConfig(opts.PackageDir)
 	if err != nil {
@@ -206,9 +208,17 @@ func runTransform(ctx context.Context, opts Options, cfg config.Config, raw []by
 		return nil, err
 	}
 	logStage(opts.Logger, ctx, StageTransform, "start")
-	decoded, err := transform.DecodeJSON(raw)
-	if err != nil {
-		return nil, stageErr(StageTransform, err)
+	var decoded any
+	if cfg.Transform.Type == "text" {
+		if !utf8.Valid(raw) {
+			return nil, stageErr(StageTransform, errors.New("input is not valid UTF-8"))
+		}
+		decoded = string(raw)
+	} else {
+		decoded, err = transform.DecodeJSON(raw)
+		if err != nil {
+			return nil, stageErr(StageTransform, err)
+		}
 	}
 	trCtx, cancel := context.WithTimeout(ctx, cfg.Transform.Timeout.Duration)
 	defer cancel()

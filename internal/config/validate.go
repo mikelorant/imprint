@@ -434,6 +434,10 @@ func (t TransformConfig) validate() error {
 		if hasFile || hasExpr {
 			return errors.New("type: identity takes no file or expr")
 		}
+	case "text":
+		if hasFile || hasExpr {
+			return errors.New("type: text takes no file or expr")
+		}
 	case "jq":
 		if hasFile == hasExpr {
 			return errors.New("type: jq needs exactly one of file or expr")
@@ -444,7 +448,7 @@ func (t TransformConfig) validate() error {
 			}
 		}
 	default:
-		return fmt.Errorf("type: must be identity or jq, got %q", t.Type)
+		return fmt.Errorf("type: must be identity, text or jq, got %q", t.Type)
 	}
 	return validateTimeout(t.Timeout)
 }

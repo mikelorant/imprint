@@ -320,6 +320,69 @@ func TestTransformErrors(t *testing.T) {
 	}
 }
 
+func TestTextTransform(t *testing.T) {
+	textYAML := strings.Replace(minimalYAML, "transform:\n  type: jq\n  file: transform.jq", "transform:\n  type: text", 1)
+	pkg := newTestPackage(t, textYAML)
+	writeFile(t, filepath.Join(pkg, "fixtures/withings-measures.json"), "hello plain text\nline two")
+	writeFile(t, filepath.Join(pkg, "index.html"), `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><pre id="out" style="margin:0;font-size:8px;line-height:1;overflow:hidden">{{ .Data }}</pre></body></html>`)
+
+	if err := pipeline.Validate(context.Background(), pkg); err != nil {
+		t.Fatalf("Validate failed: %v", err)
+	}
+
+	got, err := pipeline.Transform(context.Background(), pipeline.Options{PackageDir: pkg})
+	if err != nil {
+		t.Fatalf("Transform failed: %v", err)
+	}
+	text, ok := got.(string)
+	if !ok || text != "hello plain text\nline two" {
+		t.Fatalf("Transform = %#v (%T), want raw text string", got, got)
+	}
+
+	genAt := time.Unix(1796083200, 0).UTC()
+	doc, err := pipeline.Compose(context.Background(), pipeline.Options{
+		PackageDir:  pkg,
+		GeneratedAt: &genAt,
+		EnvLookup:   mapEnv(map[string]string{"TZ": "UTC"}),
+	})
+	if err != nil {
+		t.Fatalf("Compose failed: %v", err)
+	}
+	if !strings.Contains(string(doc.HTML), "hello plain text\nline two") {
+		t.Fatalf("composed HTML missing text payload: %s", doc.HTML)
+	}
+
+	artifact, err := pipeline.Render(context.Background(), pipeline.Options{
+		PackageDir:  pkg,
+		GeneratedAt: &genAt,
+		EnvLookup:   mapEnv(map[string]string{"TZ": "UTC"}),
+	})
+	if err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(artifact.Bytes))
+	if err != nil {
+		t.Fatalf("decode PNG: %v", err)
+	}
+	if img.Bounds().Dx() != 64 || img.Bounds().Dy() != 48 {
+		t.Fatalf("PNG size = %dx%d, want 64x48", img.Bounds().Dx(), img.Bounds().Dy())
+	}
+
+	// Invalid UTF-8 fails in transform stage.
+	badUTF8Pkg := newTestPackage(t, textYAML)
+	writeFile(t, filepath.Join(badUTF8Pkg, "fixtures/withings-measures.json"), "\xff\xfe")
+	_, err = pipeline.Transform(context.Background(), pipeline.Options{PackageDir: badUTF8Pkg})
+	assertStage(t, err, pipeline.StageTransform)
+
+	// Canceled context fails in transform stage.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = pipeline.Transform(canceledCtx, pipeline.Options{PackageDir: pkg})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Transform err = %v, want context.Canceled", err)
+	}
+}
+
 func TestCompose(t *testing.T) {
 	dir := newTestPackage(t, minimalYAML)
 	genAt := time.Unix(1796083200, 0).UTC()
