@@ -162,6 +162,63 @@ func TestLoadRejectsBadYAML(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsFractionalIntegers(t *testing.T) {
+	// Each case replaces one part of the minimal configuration.
+	const stdin = "  type: stdin\n"
+	// anchored defines &n in args, where any scalar is a valid string.
+	const anchored = "  type: exec\n  command: x\n  args: [&n 1.5]\n"
+	tests := []struct {
+		name, old, new, want string
+	}{
+		{"version", "version: 1\n", "version: 1.9\n", "version: must be a whole number"},
+		{"width", "width: 800", "width: 800.9", "render.width: must be a whole number"},
+		{"height", "height: 480", "height: 480.5", "render.height: must be a whole number"},
+		{"max_bytes", stdin, stdin + "  max_bytes: 1.5\n", "source.max_bytes: must be a whole number"},
+		{"bit_depth", "format: png\n", "format: png\n  bit_depth: 2.7\n", "encode.bit_depth: must be a whole number"},
+		{"zero fraction", "width: 800", "width: 800.0", "render.width: must be a whole number"},
+		{"exponent", "width: 800", "width: 8e2", "render.width: must be a whole number"},
+		{"explicit float tag", "width: 800", "width: !!float 800", "render.width: must be a whole number"},
+		{"merged", "  width: 800\n", "  <<: {width: 800.9}\n", "render.width: must be a whole number"},
+	}
+	aliases := map[string][2]string{
+		"render.width":     {"width: 800", "width: *n"},
+		"render.height":    {"height: 480", "height: *n"},
+		"encode.bit_depth": {"format: png\n", "format: png\n  bit_depth: *n\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writePackage(t, replaced(t, minimalYAML, test.old, test.new)))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("Load error = %v, want it to contain %q", err, test.want)
+			}
+		})
+	}
+	for field, edit := range aliases {
+		t.Run("alias "+field, func(t *testing.T) {
+			yaml := replaced(t, replaced(t, minimalYAML, stdin, anchored), edit[0], edit[1])
+			_, err := Load(writePackage(t, yaml))
+			want := field + ": must be a whole number"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Load error = %v, want it to contain %q", err, want)
+			}
+		})
+	}
+	t.Run("alias source.max_bytes", func(t *testing.T) {
+		yaml := replaced(t, minimalYAML, stdin, anchored+"  max_bytes: *n\n")
+		_, err := Load(writePackage(t, yaml))
+		if err == nil || !strings.Contains(err.Error(), "source.max_bytes: must be a whole number") {
+			t.Errorf("Load error = %v", err)
+		}
+	})
+	t.Run("alias version", func(t *testing.T) {
+		yaml := replaced(t, minimalYAML, "version: 1\nname: weight\n", "name: &n 1.5\nversion: *n\n")
+		_, err := Load(writePackage(t, yaml))
+		if err == nil || !strings.Contains(err.Error(), "version: must be a whole number") {
+			t.Errorf("Load error = %v", err)
+		}
+	})
+}
+
 func TestLoadStaysInsidePackage(t *testing.T) {
 	outside := filepath.Join(writePackage(t, minimalYAML), fileName)
 	dir := t.TempDir()
@@ -304,6 +361,9 @@ func TestLoadAcceptsValidVariants(t *testing.T) {
 		"stdout destination":     {"encode:", "destination:\n  type: stdout\nencode:"},
 		"destination outside":    {"encode:", "destination:\n  type: file\n  path: /tmp/${IMPRINT_UNSET}.png\nencode:"},
 		"explicit null sections": {"encode:", "transform:\ndestination:\nencode:"},
+		"null max_bytes":         {"type: stdin", "type: stdin\n  max_bytes:"},
+		"aliased integer":        {"width: 800\n  height: 480", "width: &n 800\n  height: *n"},
+		"hex integer":            {"width: 800", "width: 0x320"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writePackage(t, replaced(t, minimalYAML, edit[0], edit[1]))); err != nil {

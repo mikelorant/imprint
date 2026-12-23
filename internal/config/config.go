@@ -145,12 +145,64 @@ func decode(data []byte) (Config, error) {
 	}
 	var extra yaml.Node
 	switch err := decoder.Decode(&extra); {
-	case errors.Is(err, io.EOF):
-		return cfg, nil
-	case err != nil:
+	case err == nil:
+		return Config{}, errors.New("more than one YAML document")
+	case !errors.Is(err, io.EOF):
 		return Config{}, err
 	}
-	return Config{}, errors.New("more than one YAML document")
+	if err := checkIntegers(data); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// checkIntegers rejects integer settings written any other way. It reads them
+// again as nodes because yaml.v3 silently truncates a fraction into an int.
+func checkIntegers(data []byte) error {
+	var nodes struct {
+		Version yaml.Node `yaml:"version"`
+		Source  struct {
+			MaxBytes yaml.Node `yaml:"max_bytes"`
+		} `yaml:"source"`
+		Render struct {
+			Width  yaml.Node `yaml:"width"`
+			Height yaml.Node `yaml:"height"`
+		} `yaml:"render"`
+		Encode struct {
+			BitDepth yaml.Node `yaml:"bit_depth"`
+		} `yaml:"encode"`
+	}
+	if err := yaml.Unmarshal(data, &nodes); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		name string
+		node yaml.Node
+	}{
+		{"version", nodes.Version},
+		{"source.max_bytes", nodes.Source.MaxBytes},
+		{"render.width", nodes.Render.Width},
+		{"render.height", nodes.Render.Height},
+		{"encode.bit_depth", nodes.Encode.BitDepth},
+	} {
+		value := resolveAlias(&field.node)
+		// An omitted or null setting is left to the defaults and validate.
+		if value.IsZero() || value.ShortTag() == "!!null" {
+			continue
+		}
+		if value.ShortTag() != "!!int" {
+			return fmt.Errorf("line %d: %s: must be a whole number, got %q", field.node.Line, field.name, value.Value)
+		}
+	}
+	return nil
+}
+
+// resolveAlias returns the node that node stands for.
+func resolveAlias(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode {
+		return node.Alias
+	}
+	return node
 }
 
 func (c *Config) applyDefaults() {
