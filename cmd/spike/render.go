@@ -49,7 +49,7 @@ type renderResult struct {
 // packageFetcher answers every URL the engine requests: it serves files under
 // the package root and refuses everything else. It is not the only way a page
 // reaches the filesystem: the script parser opens a sourceMappingURL itself when
-// it is a file: URL or relative path (see docs/m0-renderer.md), so packages
+// it is a file: URL or has no scheme (see docs/m0-renderer.md), so packages
 // must be trusted.
 type packageFetcher struct {
 	root *os.Root // refuses ".." and symlinks that leave the root

@@ -66,9 +66,10 @@ single samples.
 | linux/arm64 | 37 pass, 7 skip; golden image identical (0 pixels differ) |
 | linux/amd64 | Built only, not run |
 
-The seven skips are the engine findings for ES modules, stylesheet-relative
+The ten skips are the engine findings for ES modules, stylesheet-relative
 font URLs, inline `@import` and the source-map file read (`file:` URL and
-relative path, each from an external script and `eval`).
+relative path, each from an external script, an inline script and `eval`, and
+an absolute path from an external script).
 
 ### Comparison with the legacy renderer
 
@@ -96,11 +97,21 @@ stipple and month boundaries are identical.
 ### Scripts can open files outside the package
 
 **Packages must be trusted.** The engine's JavaScript parser (`goja`) loads
-the source map named by a `//# sourceMappingURL=…` comment with its own file
-read when the value is a `file:` URL or relative path (such as `../../x.map`,
-resolved from the working directory). That bypasses `Engine.Fetcher`,
-`Engine.Client` and `os.Root`, in external scripts, inline scripts and `eval`
-strings alike.
+the source map named by a `//# sourceMappingURL=…` comment on a script's last
+line with its own file read, bypassing `Engine.Fetcher`, `Engine.Client` and
+`os.Root`. External scripts, inline scripts, `eval` and `Function` strings are
+all affected. A `file:` URL reads that path from any of them. A value with no
+scheme is read according to the script it is in:
+
+| Script | A value with no scheme reads |
+| --- | --- |
+| `src` starting `/` (`/s.js`, `//package.invalid/s.js`) | The value resolved against the `src` path, from the filesystem root: `/abs/o.map` and `abs/o.map` both read `/abs/o.map` |
+| Relative `src` (`js/s.js`) | The value joined to the `src` directory, from the working directory: `../` climbs out, and a leading `/` does not make it absolute |
+| Inline, `eval`, `Function` | The value joined to the working directory, likewise |
+| Full `http(s)` URL `src` | Nothing: the result is an `http(s)` URL |
+
+A `data:application/json` value is decoded in memory and other schemes are not
+read.
 
 - Any file the process can read is opened. Its contents reach the page (in
   stack traces) only if it parses as a source map.
