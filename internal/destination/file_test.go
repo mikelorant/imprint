@@ -153,11 +153,13 @@ func TestFileDeliverRemovesTemporaryFileWhenRenameFails(t *testing.T) {
 	checkDir(t, dir, "out.png")
 }
 
-func TestFileDeliverReportsMissingDirectory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing", "out.png")
+func TestFileDeliverCreatesMissingDirectories(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing", "nested")
+	path := filepath.Join(dir, "out.png")
 
-	err := File{Path: path}.Deliver(context.Background(), artifact)
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("error = %v, want fs.ErrNotExist", err)
+	if err := (File{Path: path}).Deliver(context.Background(), artifact); err != nil {
+		t.Fatalf("Deliver: %v", err)
 	}
+	checkFile(t, path, string(artifact.Bytes), 0o644)
+	checkDir(t, dir, "out.png")
 }
