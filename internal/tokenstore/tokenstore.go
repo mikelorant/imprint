@@ -1,3 +1,5 @@
+//go:build unix
+
 package tokenstore
 
 import (
@@ -181,7 +183,8 @@ func (s *Store) Update(ctx context.Context, fn func(ctx context.Context, current
 	if err != nil {
 		return Record{}, err
 	}
-	if err := s.saveLocked(ctx, normalized); err != nil {
+	// Always persist a rotated token returned by fn, even if ctx was cancelled.
+	if err := s.saveLocked(context.Background(), normalized); err != nil {
 		return Record{}, err
 	}
 	return normalized, nil
@@ -231,10 +234,14 @@ func (s *Store) ensureDir() error {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("tokenstore: stat state directory: %w", err)
 		}
-		if err := os.MkdirAll(s.dir, dirMode); err != nil {
-			return fmt.Errorf("tokenstore: create state directory: %w", err)
+		if err := os.MkdirAll(filepath.Dir(s.dir), dirMode); err != nil {
+			return fmt.Errorf("tokenstore: create state directory parent: %w", err)
 		}
-		if err := os.Chmod(s.dir, dirMode); err != nil {
+		if err := os.Mkdir(s.dir, dirMode); err != nil {
+			if !errors.Is(err, fs.ErrExist) {
+				return fmt.Errorf("tokenstore: create state directory: %w", err)
+			}
+		} else if err := os.Chmod(s.dir, dirMode); err != nil {
 			return fmt.Errorf("tokenstore: set state directory permissions: %w", err)
 		}
 		info, err = os.Lstat(s.dir)
@@ -352,9 +359,6 @@ func (s *Store) saveLocked(ctx context.Context, rec Record) (err error) {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("tokenstore: close temporary file: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	if err := os.Rename(tmp.Name(), s.Path()); err != nil {
 		return fmt.Errorf("tokenstore: replace token file: %w", err)

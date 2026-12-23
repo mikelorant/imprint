@@ -133,7 +133,8 @@ func parseEndpointURL(raw string) (*url.URL, error) {
 	if scheme != "http" && scheme != "https" {
 		return nil, errors.New("URL scheme must be http or https")
 	}
-	if u.Hostname() == "" {
+	host := u.Hostname()
+	if host == "" || (!strings.Contains(host, ":") && strings.TrimSuffix(host, ".") == "") {
 		return nil, errors.New("URL host is empty")
 	}
 	if u.User != nil {
@@ -152,6 +153,9 @@ func formatOrigin(u *url.URL) string {
 
 func canonicalHost(u *url.URL) string {
 	host := strings.ToLower(u.Hostname())
+	if !strings.Contains(host, ":") {
+		host = strings.TrimSuffix(host, ".")
+	}
 	port := u.Port()
 	if port == "" || (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
 		if strings.Contains(host, ":") {
