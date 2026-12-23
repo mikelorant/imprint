@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -431,6 +432,13 @@ var badURLs = []string{
 	"https://example.invalid:s3cret",
 	"https://example.invalid/%zz-s3cret",
 	"https://exa mple.invalid/s3cret",
+	"https://example.invalid/s3cret ",
+	"https://example.invalid/s3 cret/s3cret",
+	"https://example.invalid/?k=s3cret value",
+	"https://example.invalid/s3cret#a b",
+	"https://example.invalid/s3cret\u00a0",
+	"https://example.invalid:0/s3cret",
+	"https://example.invalid:65536/s3cret",
 }
 
 // httpDestination returns the minimal configuration with an http destination
@@ -443,6 +451,7 @@ func TestLoadKeepsHTTPDestination(t *testing.T) {
 	for url, timeout := range map[string]*Duration{
 		"http://example.invalid":                    nil,
 		"HTTPS://user:pw@example.invalid:8443/a?b=": {2 * time.Second},
+		"https://example.invalid:65535/a%20b":       nil,
 		"${IMPRINT_UNSET}":                          nil,
 		"https://example.invalid/${IMPRINT_UNSET}":  nil,
 		"${": nil,
@@ -533,6 +542,21 @@ func TestLoadErrorsDoNotRepeatURL(t *testing.T) {
 				t.Errorf("Load error repeats the URL: %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadRedactedErrorKeepsContext(t *testing.T) {
+	const key = "  example.invalid/s3cret: x\n"
+	line := strings.Count(httpDestination(""), "\n") + 1
+	for lines, want := range map[string]string{
+		key:       fmt.Sprintf("line %d: field [redacted]", line),
+		key + key: fmt.Sprintf(`line %d: mapping key "[redacted]`, line+1),
+	} {
+		_, err := Load(writePackage(t, httpDestination(lines)))
+		want = "pipeline.yaml: yaml: unmarshal errors:\n  " + want
+		if err == nil || err.Error() != want {
+			t.Errorf("Load error = %q, want %q", err, want)
+		}
 	}
 }
 

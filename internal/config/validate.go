@@ -7,7 +7,9 @@ import (
 	"image/color"
 	"io/fs"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // version is the only pipeline.yaml schema version.
@@ -218,12 +220,24 @@ func (d DestinationConfig) ExpandURL(lookup func(string) (string, bool)) (string
 	return expanded, nil
 }
 
-// validateURL accepts an http or https URL with a host. The URL is a secret, so
-// the error neither quotes it nor wraps url.Parse's error, which does.
+// validateURL accepts an http or https URL with a host, no whitespace and, if it
+// has a port, one from 1 to 65535. The URL is a secret, so the error neither
+// quotes it nor wraps url.Parse's error, which does.
 func validateURL(raw string) error {
+	invalid := errors.New("must be an http or https URL with a host, a valid port and no whitespace")
+	// url.Parse allows spaces after the host, which would become part of a secret
+	// path or query.
+	if strings.ContainsFunc(raw, unicode.IsSpace) {
+		return invalid
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return errors.New("must be an http or https URL with a host")
+		return invalid
+	}
+	if port := parsed.Port(); port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+			return invalid
+		}
 	}
 	return nil
 }

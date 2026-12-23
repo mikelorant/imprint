@@ -156,7 +156,7 @@ func redactURLs(err error) error {
 	if !echoedURL.MatchString(message) {
 		return err
 	}
-	return errors.New(echoedURL.ReplaceAllString(message, "$${1}[redacted]"))
+	return errors.New(echoedURL.ReplaceAllString(message, "${1}[redacted]"))
 }
 
 // readFile returns pipeline.yaml, which must be a regular file of at most
