@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"io/fs"
+	"net/url"
 	"strings"
 )
 
@@ -170,17 +171,59 @@ func (e EncodeConfig) GreyPalette() ([4]color.Gray, error) {
 }
 
 func (d DestinationConfig) validate() error {
+	hasPath, hasURL, hasTimeout := d.Path != "", d.URL != "", d.Timeout != nil
 	switch d.Type {
 	case "file":
-		if d.Path == "" {
+		if hasURL || hasTimeout {
+			return errors.New("type: file takes no url or timeout")
+		}
+		if !hasPath {
 			return errors.New("path: required for type file")
 		}
 	case "stdout":
-		if d.Path != "" {
-			return errors.New("type: stdout takes no path")
+		if hasPath || hasURL || hasTimeout {
+			return errors.New("type: stdout takes no path, url or timeout")
+		}
+	case "http":
+		if hasPath {
+			return errors.New("type: http takes no path")
+		}
+		if !hasURL {
+			return errors.New("url: required for type http")
+		}
+		// As for a source path, a URL with a variable is checked by ExpandURL.
+		noVariables := func(string) (string, bool) { return "", false }
+		if literal, err := ExpandEnv(d.URL, noVariables); err == nil {
+			if err := validateURL(literal); err != nil {
+				return fmt.Errorf("url: %w", err)
+			}
 		}
 	default:
-		return fmt.Errorf("type: must be file or stdout, got %q", d.Type)
+		// The value is not quoted: it may be the URL under the wrong key.
+		return errors.New("type: must be file, stdout or http")
+	}
+	return validateTimeout(d.Timeout)
+}
+
+// ExpandURL returns URL with its ${VAR} references expanded by ExpandEnv, which
+// must give an http or https URL with a host. Its errors do not repeat the URL.
+func (d DestinationConfig) ExpandURL(lookup func(string) (string, bool)) (string, error) {
+	expanded, err := ExpandEnv(d.URL, lookup)
+	if err != nil {
+		return "", err
+	}
+	if err := validateURL(expanded); err != nil {
+		return "", err
+	}
+	return expanded, nil
+}
+
+// validateURL accepts an http or https URL with a host. The URL is a secret, so
+// the error neither quotes it nor wraps url.Parse's error, which does.
+func validateURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return errors.New("must be an http or https URL with a host")
 	}
 	return nil
 }

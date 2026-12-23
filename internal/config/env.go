@@ -31,7 +31,8 @@ func ExpandEnv(s string, lookup func(string) (string, bool)) (string, error) {
 				return "", errors.New("unterminated ${")
 			}
 			if !envName.MatchString(name) {
-				return "", fmt.Errorf("invalid variable name in ${%s}", name)
+				// The braces may hold part of a secret, so they are not quoted.
+				return "", errors.New("invalid variable name in ${...}")
 			}
 			value, ok := lookup(name)
 			if !ok {

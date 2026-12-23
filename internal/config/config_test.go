@@ -372,7 +372,16 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"overflow crop", "format: png\n", "format: png\n  overflow: crop\n", "encode.overflow"},
 
 		{"destination without type", destination, dest("  path: a\n"), "destination.type"},
-		{"http destination", destination, dest("  type: http\n"), "destination.type"},
+		{"unknown destination type", destination, dest("  type: ftp\n"), "destination.type: must be file, stdout or http"},
+		{"http without url", destination, dest("  type: http\n"), "destination.url: required"},
+		{"http with empty url", destination, dest("  type: http\n  url: \"\"\n"), "destination.url: required"},
+		{"http with path", destination, dest("  type: http\n  url: https://example.invalid\n  path: a\n"), "http takes no path"},
+		{"file with url", destination, dest("  type: file\n  path: a\n  url: https://example.invalid\n"), "file takes no url"},
+		{"file with timeout", destination, dest("  type: file\n  path: a\n  timeout: 1s\n"), "file takes no url or timeout"},
+		{"stdout with url", destination, dest("  type: stdout\n  url: https://example.invalid\n"), "stdout takes no path, url"},
+		{"stdout with timeout", destination, dest("  type: stdout\n  timeout: 1s\n"), "stdout takes no path, url or timeout"},
+		{"http zero timeout", destination, dest("  type: http\n  url: https://example.invalid\n  timeout: 0s\n"), "destination.timeout"},
+		{"http negative timeout", destination, dest("  type: http\n  url: https://example.invalid\n  timeout: -1s\n"), "destination.timeout"},
 		{"file destination without path", destination, dest("  type: file\n"), "destination.path"},
 		{"stdout with path", destination, dest("  type: stdout\n  path: a\n"), "stdout takes no path"},
 	}
@@ -405,6 +414,123 @@ func TestLoadAcceptsValidVariants(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writePackage(t, replaced(t, minimalYAML, edit[0], edit[1]))); err != nil {
 				t.Error(err)
+			}
+		})
+	}
+}
+
+// badURLs are not http or https URLs with a host. Each holds "s3cret".
+var badURLs = []string{
+	"ftp://example.invalid/s3cret",
+	"example.invalid/s3cret",
+	"//example.invalid/s3cret",
+	"/s3cret",
+	"https:s3cret",
+	"https:///s3cret",
+	"https://:443/s3cret",
+	"https://example.invalid:s3cret",
+	"https://example.invalid/%zz-s3cret",
+	"https://exa mple.invalid/s3cret",
+}
+
+// httpDestination returns the minimal configuration with an http destination
+// made of the given lines.
+func httpDestination(lines string) string {
+	return minimalYAML + "destination:\n  type: http\n" + lines
+}
+
+func TestLoadKeepsHTTPDestination(t *testing.T) {
+	for url, timeout := range map[string]*Duration{
+		"http://example.invalid":                    nil,
+		"HTTPS://user:pw@example.invalid:8443/a?b=": {2 * time.Second},
+		"${IMPRINT_UNSET}":                          nil,
+		"https://example.invalid/${IMPRINT_UNSET}":  nil,
+		"${": nil,
+	} {
+		lines := "  url: '" + url + "'\n"
+		if timeout != nil {
+			lines += "  timeout: " + timeout.String() + "\n"
+		}
+		got, err := Load(writePackage(t, httpDestination(lines)))
+		if err != nil {
+			t.Errorf("%s: %v", url, err)
+			continue
+		}
+		want := &DestinationConfig{Type: "http", URL: url, Timeout: timeout}
+		if !reflect.DeepEqual(got.Destination, want) {
+			t.Errorf("Destination = %+v, want %+v", got.Destination, want)
+		}
+	}
+}
+
+func TestLoadRejectsBadLiteralURL(t *testing.T) {
+	for _, url := range badURLs {
+		_, err := Load(writePackage(t, httpDestination("  url: '"+url+"'\n")))
+		const want = "destination.url: must be an http or https URL with a host"
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: Load error = %v", url, err)
+		}
+	}
+}
+
+func TestExpandURL(t *testing.T) {
+	lookup := func(value string) func(string) (string, bool) {
+		return func(name string) (string, bool) { return value, name == "HOOK" }
+	}
+	destination := DestinationConfig{Type: "http", URL: "${HOOK}"}
+	const good = "https://example.invalid/s3cret?k=$$"
+	if got, err := destination.ExpandURL(lookup(good)); err != nil || got != good {
+		t.Errorf("ExpandURL = %q, %v; want %q", got, err, good)
+	}
+	for _, bad := range append([]string{""}, badURLs...) {
+		got, err := destination.ExpandURL(lookup(bad))
+		if got != "" || err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("ExpandURL of %q = %q, %v; want an error without it", bad, got, err)
+		}
+	}
+	for url, want := range map[string]string{
+		"${UNSET}":                            "UNSET is not set",
+		"https://example.invalid/${a-s3cret}": "invalid variable name",
+		"https://example.invalid/${s3cret":    "unterminated",
+	} {
+		destination.URL = url
+		got, err := destination.ExpandURL(lookup(good))
+		if got != "" || err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("ExpandURL(%q) = %q, %v; want error containing %q", url, got, err, want)
+		}
+	}
+}
+
+func TestLoadErrorsDoNotRepeatURL(t *testing.T) {
+	const url = "https://example.invalid/s3cret"
+	const good = "  url: " + url + "\n"
+	for name, yaml := range map[string]string{
+		"url as type":            minimalYAML + "destination:\n  type: " + url + "\n",
+		"url as timeout":         httpDestination(good + "  timeout: " + url + "\n"),
+		"url as unit":            httpDestination(good + "  timeout: 1s3cret\n"),
+		"url as destination":     minimalYAML + "destination: " + url + "\n",
+		"url as key":             httpDestination("  " + url + ": x\n"),
+		"schemeless url as key":  httpDestination("  example.invalid/s3cret: x\n"),
+		"no space after url":     minimalYAML + "destination: {type: http, url:" + url + "}\n",
+		"newline in key":         httpDestination("  \"https://example.invalid/\\ns3cret\": x\n"),
+		"repeated key":           httpDestination("  " + url + ": x\n  " + url + ": y\n"),
+		"repeated url":           httpDestination(good + good),
+		"url list":               httpDestination("  url: [" + url + "]\n"),
+		"url mapping":            httpDestination("  url: {" + url + ": x}\n"),
+		"wrong tag":              httpDestination("  url: !!int " + url + "\n"),
+		"wrong tag, mixed case":  httpDestination("  url: !!float HTTPS://example.invalid/s3cret\n"),
+		"unknown alias":          httpDestination("  url: *" + url + "\n"),
+		"unclosed quote":         httpDestination("  url: \"" + url + "\n"),
+		"second document":        httpDestination(good) + "---\nurl: " + url + "\n",
+		"url as integer setting": replaced(t, httpDestination(good), "width: 800", "width: "+url),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writePackage(t, yaml))
+			if err == nil {
+				t.Fatal("Load succeeded")
+			}
+			if strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("Load error repeats the URL: %v", err)
 			}
 		})
 	}

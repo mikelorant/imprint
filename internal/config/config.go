@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +29,12 @@ const (
 	DefaultRenderTimeout    = 15 * time.Second
 )
 
+// echoedURL matches where an error message starts repeating what may be a
+// destination URL: anything URL-like, or an unknown or repeated key with a path
+// or query in it. The match runs to the end of the message, because a YAML
+// string can hold newlines.
+var echoedURL = regexp.MustCompile(`(?is)((?:field|mapping key) "?)[^\n]*[/?].*|(?:https?:|://).*`)
+
 const (
 	defaultTransformType = "identity"
 	defaultBitDepth      = 2
@@ -45,7 +53,9 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 	}
 	parsed, err := time.ParseDuration(text)
 	if err != nil {
-		return fmt.Errorf("line %d: %w", node.Line, err)
+		// err quotes the text, which may be a URL under the wrong key.
+		reason, _, _ := strings.Cut(err.Error(), ` "`)
+		return fmt.Errorf("line %d: %s", node.Line, reason)
 	}
 	d.Duration = parsed
 	return nil
@@ -106,16 +116,19 @@ type EncodeConfig struct {
 	Overflow  string   `yaml:"overflow,omitempty"`
 }
 
-// DestinationConfig says where the encoded image goes. Path keeps its ${VAR}
-// references; see ExpandEnv.
+// DestinationConfig says where the encoded image goes. Path and URL keep their
+// ${VAR} references; see ExpandEnv and ExpandURL.
 type DestinationConfig struct {
-	Type string `yaml:"type"`
-	Path string `yaml:"path,omitempty"`
+	Type    string    `yaml:"type"`
+	Path    string    `yaml:"path,omitempty"`
+	URL     string    `yaml:"url,omitempty"`     // secret: keep out of errors and logs
+	Timeout *Duration `yaml:"timeout,omitempty"` // nil means the destination's own limit
 }
 
 // Load reads pipeline.yaml from packageDir, fills in omitted defaults, except
-// MaxBytes and JavaScript, and validates the result. It does not expand ${VAR}
-// references or read the files the configuration names.
+// MaxBytes, JavaScript and the destination's Timeout, and validates the result.
+// It does not expand ${VAR} references or read the files the configuration
+// names. Its errors do not repeat URLs.
 func Load(packageDir string) (Config, error) {
 	root, err := os.OpenRoot(packageDir)
 	if err != nil {
@@ -128,13 +141,22 @@ func Load(packageDir string) (Config, error) {
 	}
 	cfg, err := decode(data)
 	if err != nil {
-		return Config{}, fmt.Errorf("%s: %w", fileName, err)
+		return Config{}, fmt.Errorf("%s: %w", fileName, redactURLs(err))
 	}
 	cfg.applyDefaults()
 	if err := cfg.validate(); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", fileName, err)
+		return Config{}, fmt.Errorf("%s: %w", fileName, redactURLs(err))
 	}
 	return cfg, nil
+}
+
+// redactURLs returns err, or a copy of its message with URLs cut out.
+func redactURLs(err error) error {
+	message := err.Error()
+	if !echoedURL.MatchString(message) {
+		return err
+	}
+	return errors.New(echoedURL.ReplaceAllString(message, "$${1}[redacted]"))
 }
 
 // readFile returns pipeline.yaml, which must be a regular file of at most
