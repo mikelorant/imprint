@@ -293,7 +293,7 @@ func runEncode(ctx context.Context, opts Options, cfg config.Config, img image.I
 	return artifact, nil
 }
 
-func writeDebug(dir, name string, data []byte) error {
+func writeDebug(dir, name string, data []byte) (err error) {
 	if dir == "" {
 		return nil
 	}
@@ -301,9 +301,30 @@ func writeDebug(dir, name string, data []byte) error {
 		return fmt.Errorf("debug dir: %w", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, "."+name+".tmp-*")
+	if err != nil {
 		return fmt.Errorf("debug file %s: %w", name, err)
 	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = tmp.Close()
+			err = errors.Join(err, os.Remove(tmp.Name()))
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("debug file %s: %w", name, err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		return fmt.Errorf("debug file %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("debug file %s: %w", name, err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("debug file %s: %w", name, err)
+	}
+	renamed = true
 	return nil
 }
 

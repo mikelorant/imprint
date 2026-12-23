@@ -171,6 +171,10 @@ destination:
 	writeFile(t, filepath.Join(badTmpl, "index.html"), "{{ .Data")
 	assertStage(t, pipeline.Validate(context.Background(), badTmpl), pipeline.StageCompose)
 
+	// Invalid palette is caught during config validation (StageConfig calls GreyPalette).
+	badPalette := newTestPackage(t, strings.Replace(minimalYAML, `["#ffffff", "#aaaaaa", "#555555", "#000000"]`, `["#ff0000", "#aaaaaa", "#555555", "#000000"]`, 1))
+	assertStage(t, pipeline.Validate(context.Background(), badPalette), pipeline.StageConfig)
+
 	// Symlink escaping package root.
 	outside := filepath.Join(t.TempDir(), "secret.jq")
 	writeFile(t, outside, ".")
@@ -183,8 +187,11 @@ destination:
 }
 
 func TestFetchSourcesAndFixtureOverride(t *testing.T) {
-	// File source with deferred env expansion.
-	envFileYAML := strings.Replace(minimalYAML, "path: fixtures/withings-measures.json", "path: ${INPUT_PATH}", 1)
+	// File source with deferred env expansion and unset destination URL.
+	envFileYAML := strings.Replace(minimalYAML, "path: fixtures/withings-measures.json", "path: ${INPUT_PATH}", 1) + `destination:
+  type: http
+  url: ${UNSET_DEST_URL}
+`
 	dir := newTestPackage(t, envFileYAML)
 	_, err := pipeline.Fetch(context.Background(), pipeline.Options{
 		PackageDir: dir,
@@ -348,6 +355,13 @@ func TestRenderAndDebugDir(t *testing.T) {
 `
 	dir := newTestPackage(t, yamlWithUnsetDest)
 	debugDir := filepath.Join(t.TempDir(), "dbg")
+	// Pre-create a debug file with looser permissions to verify replacement tightens it to 0600.
+	if err := os.MkdirAll(debugDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(debugDir, "01-raw.json"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	genAt := time.Unix(1796083200, 0).UTC()
 
 	artifact, err := pipeline.Render(context.Background(), pipeline.Options{
@@ -562,4 +576,101 @@ func TestRunDelivery(t *testing.T) {
 	if hits.Load() != 0 {
 		t.Fatalf("failed run delivered %d times", hits.Load())
 	}
+
+	// Canceled context prevents delivery.
+	cancelPkg := newTestPackage(t, minimalYAML+`destination:
+  type: http
+  url: ${WEBHOOK_URL}
+`)
+	hits.Store(0)
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = pipeline.Run(canceledCtx, pipeline.Options{
+		PackageDir:  cancelPkg,
+		GeneratedAt: &genAt,
+		EnvLookup:   mapEnv(map[string]string{"WEBHOOK_URL": secretURL}),
+	}, false, "")
+	if err == nil {
+		t.Fatal("canceled Run unexpectedly succeeded")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Run err = %v, want context.Canceled", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("canceled run delivered %d times", hits.Load())
+	}
+}
+
+func TestRunFileDestinationContainment(t *testing.T) {
+	genAt := time.Unix(1796083200, 0).UTC()
+
+	// Absolute destination path outside the package is allowed.
+	absOut := filepath.Join(t.TempDir(), "abs.png")
+	absPkg := newTestPackage(t, minimalYAML+"destination:\n  type: file\n  path: "+absOut+"\n")
+	if err := pipeline.Run(context.Background(), pipeline.Options{
+		PackageDir:  absPkg,
+		GeneratedAt: &genAt,
+	}, false, ""); err != nil {
+		t.Fatalf("Run absolute destination failed: %v", err)
+	}
+	if _, err := os.Stat(absOut); err != nil {
+		t.Fatalf("absolute output file missing: %v", err)
+	}
+
+	// Lexical traversal, backslash, and "." are rejected before Acquire.
+	for _, badPath := range []string{
+		"../../outside.png",
+		"out/../../../outside.png",
+		`out\..\outside.png`,
+		".",
+	} {
+		t.Run("reject_"+badPath, func(t *testing.T) {
+			pkg := newTestPackage(t, strings.Replace(minimalYAML, "fixtures/withings-measures.json", "does-not-exist.json", 1)+
+				"destination:\n  type: file\n  path: ${DEST_PATH}\n")
+			err := pipeline.Run(context.Background(), pipeline.Options{
+				PackageDir: pkg,
+				EnvLookup:  mapEnv(map[string]string{"DEST_PATH": badPath}),
+			}, false, "")
+			assertStage(t, err, pipeline.StageDeliver)
+		})
+	}
+
+	// Symlink directory escaping the package is rejected.
+	outsideDir := t.TempDir()
+	dirLinkPkg := newTestPackage(t, minimalYAML+"destination:\n  type: file\n  path: out/sub/weight.png\n")
+	if err := os.Symlink(outsideDir, filepath.Join(dirLinkPkg, "out")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	assertStage(t, pipeline.Run(context.Background(), pipeline.Options{
+		PackageDir:  dirLinkPkg,
+		GeneratedAt: &genAt,
+	}, false, ""), pipeline.StageDeliver)
+
+	// Symlink target file escaping the package is rejected.
+	outsideFile := filepath.Join(outsideDir, "target.png")
+	writeFile(t, outsideFile, "old")
+	fileLinkPkg := newTestPackage(t, minimalYAML+"destination:\n  type: file\n  path: out/weight.png\n")
+	if err := os.MkdirAll(filepath.Join(fileLinkPkg, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(fileLinkPkg, "out/weight.png")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	assertStage(t, pipeline.Run(context.Background(), pipeline.Options{
+		PackageDir:  fileLinkPkg,
+		GeneratedAt: &genAt,
+	}, false, ""), pipeline.StageDeliver)
+
+	// Dangling symlink pointing outside the package is rejected.
+	danglingPkg := newTestPackage(t, minimalYAML+"destination:\n  type: file\n  path: out/weight.png\n")
+	if err := os.MkdirAll(filepath.Join(danglingPkg, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "missing.png"), filepath.Join(danglingPkg, "out/weight.png")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	assertStage(t, pipeline.Run(context.Background(), pipeline.Options{
+		PackageDir:  danglingPkg,
+		GeneratedAt: &genAt,
+	}, false, ""), pipeline.StageDeliver)
 }

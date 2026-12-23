@@ -173,7 +173,11 @@ func buildDestination(opts Options, cfg *config.DestinationConfig, lookup func(s
 			return nil, stageErr(StageDeliver, fmt.Errorf("destination.path: %w", err))
 		}
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(opts.PackageDir, path)
+			resolved, err := resolvePackageDestPath(opts.PackageDir, path)
+			if err != nil {
+				return nil, stageErr(StageDeliver, fmt.Errorf("destination.path: %w", err))
+			}
+			path = resolved
 		}
 		return destination.File{Path: path}, nil
 	case "stdout":
@@ -191,6 +195,65 @@ func buildDestination(opts Options, cfg *config.DestinationConfig, lookup func(s
 	default:
 		return nil, stageErr(StageDeliver, errors.New("unsupported destination type"))
 	}
+}
+
+// resolvePackageDestPath ensures a relative destination path stays inside
+// packageDir, including after resolving symlinks on existing ancestors or the
+// target itself.
+func resolvePackageDestPath(packageDir, relPath string) (string, error) {
+	switch relPath {
+	case "":
+		return "", errors.New("required")
+	case ".":
+		return "", errors.New(`"." is the package directory, not a file`)
+	}
+	if !fs.ValidPath(relPath) || strings.Contains(relPath, `\`) {
+		return "", fmt.Errorf("%q is not a relative path inside the package", relPath)
+	}
+	absPkg, err := filepath.Abs(packageDir)
+	if err != nil {
+		return "", err
+	}
+	realPkg, err := filepath.EvalSymlinks(absPkg)
+	if err != nil {
+		return "", err
+	}
+	cur := filepath.Join(realPkg, filepath.FromSlash(relPath))
+	var tail []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			if !isWithinDir(realPkg, resolved) {
+				return "", fmt.Errorf("%q resolves outside the package", relPath)
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			if !isWithinDir(realPkg, resolved) || resolved == realPkg {
+				return "", fmt.Errorf("%q resolves outside the package", relPath)
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%q traverses a dangling symlink", relPath)
+		}
+		if cur == realPkg {
+			return "", fmt.Errorf("%q is outside the package", relPath)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = filepath.Dir(cur)
+	}
+}
+
+func isWithinDir(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func readPackageFile(packageDir, path string, maxBytes int64) ([]byte, error) {
