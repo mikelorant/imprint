@@ -1,6 +1,7 @@
 package config
 
 import (
+	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -214,6 +215,114 @@ func TestExpandEnv(t *testing.T) {
 		got, err := ExpandEnv(in, lookup)
 		if got != "" || err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ExpandEnv(%q) = %q, %v; want error containing %q", in, got, err, want)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidConfig(t *testing.T) {
+	// Each case replaces one part of the minimal configuration.
+	const (
+		source      = "  type: stdin\n"
+		destination = "encode:"
+	)
+	transform := func(body string) string { return "transform:\n" + body + "render:\n" }
+	dest := func(body string) string { return "destination:\n" + body + "encode:" }
+	palette := `["#ffffff", "#aaaaaa", "#555555", "#000000"]`
+	tests := []struct {
+		name, old, new, want string
+	}{
+		{"missing version", "version: 1\n", "", "version: must be 1"},
+		{"bad version", "version: 1\n", "version: 2\n", "version: must be 1"},
+		{"missing name", "name: weight\n", "", "name: required"},
+		{"empty name", "name: weight", `name: ""`, "name: required"},
+
+		{"no source type", source, "  timeout: 1s\n", "source.type"},
+		{"http source", source, "  type: http\n", "source.type"},
+		{"file without path", source, "  type: file\n", "source.path: required"},
+		{"file with command", source, "  type: file\n  path: a\n  command: x\n", "no command or args"},
+		{"file with args", source, "  type: file\n  path: a\n  args: []\n", "no command or args"},
+		{"stdin with path", source, source + "  path: a\n", "stdin takes no"},
+		{"stdin with command", source, source + "  command: x\n", "stdin takes no"},
+		{"stdin with args", source, source + "  args: [a]\n", "stdin takes no"},
+		{"exec without command", source, "  type: exec\n", "source.command: required"},
+		{"exec with path", source, "  type: exec\n  command: x\n  path: a\n", "exec takes no path"},
+		{"source path escapes", source, "  type: file\n  path: ../escape\n", "source.path"},
+		{"source path absolute", source, "  type: file\n  path: /etc/passwd\n", "source.path"},
+		{"source path backslash", source, "  type: file\n  path: 'a\\..\\b'\n", "source.path"},
+		{"source zero timeout", source, source + "  timeout: 0s\n", "source.timeout"},
+		{"source negative timeout", source, source + "  timeout: -1s\n", "source.timeout"},
+		{"zero max_bytes", source, source + "  max_bytes: 0\n", "source.max_bytes"},
+		{"negative max_bytes", source, source + "  max_bytes: -1\n", "source.max_bytes"},
+
+		{"bad transform type", "render:\n", transform("  type: lua\n"), "transform.type"},
+		{"identity with file", "render:\n", transform("  file: a.jq\n"), "identity takes no"},
+		{"identity with expr", "render:\n", transform("  type: identity\n  expr: .\n"), "identity takes no"},
+		{"jq with neither", "render:\n", transform("  type: jq\n"), "exactly one"},
+		{"jq with both", "render:\n", transform("  type: jq\n  file: a.jq\n  expr: .\n"), "exactly one"},
+		{"jq file escapes", "render:\n", transform("  type: jq\n  file: ../a.jq\n"), "transform.file"},
+		{"transform zero timeout", "render:\n", transform("  timeout: 0s\n"), "transform.timeout"},
+
+		{"bad render type", "type: html", "type: svg", "render.type"},
+		{"bad backend", "backend: webengine", "backend: chrome", "render.backend"},
+		{"no template", "  template: index.html\n", "", "render.template"},
+		{"template escapes", "template: index.html", "template: a/../../x.html", "render.template"},
+		{"template absolute", "template: index.html", "template: /x.html", "render.template"},
+		{"zero width", "width: 800", "width: 0", "render.width"},
+		{"negative height", "height: 480", "height: -1", "render.height"},
+		{"render zero timeout", "height: 480\n", "height: 480\n  timeout: 0s\n", "render.timeout"},
+
+		{"bad format", "format: png", "format: jpeg", "encode.format"},
+		{"bit depth 4", "format: png\n", "format: png\n  bit_depth: 4\n", "encode.bit_depth"},
+		{"bit depth 0", "format: png\n", "format: png\n  bit_depth: 0\n", "encode.bit_depth"},
+		{"three shades", palette, `["#ffffff", "#aaaaaa", "#000000"]`, "encode.palette"},
+		{"not grey", palette, `["#ffffff", "#aaaaaa", "#ff0000", "#000000"]`, "not grey"},
+		{"repeated shade", palette, `["#ffffff", "#aaaaaa", "#FFFFFF", "#000000"]`, "repeats a shade"},
+		{"dithering", "format: png\n", "format: png\n  dithering: floyd\n", "encode.dithering"},
+		{"overflow crop", "format: png\n", "format: png\n  overflow: crop\n", "encode.overflow"},
+
+		{"destination without type", destination, dest("  path: a\n"), "destination.type"},
+		{"http destination", destination, dest("  type: http\n"), "destination.type"},
+		{"file destination without path", destination, dest("  type: file\n"), "destination.path"},
+		{"stdout with path", destination, dest("  type: stdout\n  path: a\n"), "stdout takes no path"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writePackage(t, replaced(t, minimalYAML, test.old, test.new)))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("Load error = %v, want it to contain %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsValidVariants(t *testing.T) {
+	for name, edit := range map[string][2]string{
+		// Variables stay unresolved, so an unset or malformed one loads.
+		"source path variable":   {"type: stdin", "type: file\n  path: ${IMPRINT_UNSET}/../x"},
+		"malformed variable":     {"type: stdin", "type: exec\n  command: \"${\""},
+		"jq expr":                {"render:\n", "transform:\n  type: jq\n  expr: .\nrender:\n"},
+		"stdout destination":     {"encode:", "destination:\n  type: stdout\nencode:"},
+		"destination outside":    {"encode:", "destination:\n  type: file\n  path: /tmp/${IMPRINT_UNSET}.png\nencode:"},
+		"explicit null sections": {"encode:", "transform:\ndestination:\nencode:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writePackage(t, replaced(t, minimalYAML, edit[0], edit[1]))); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestGreyPaletteKeepsOrder(t *testing.T) {
+	got, err := EncodeConfig{Palette: []string{"#000000", "#555555", "#AaAaAa", "#ffffff"}}.GreyPalette()
+	want := [4]color.Gray{{Y: 0x00}, {Y: 0x55}, {Y: 0xaa}, {Y: 0xff}}
+	if err != nil || got != want {
+		t.Errorf("GreyPalette = %v, %v; want %v", got, err, want)
+	}
+	for _, bad := range []string{"", "ffffff", "#fff", "#fffffff", "#ffffff00", "#gggggg", "##ffffff"} {
+		_, err := EncodeConfig{Palette: []string{bad, "#555555", "#aaaaaa", "#000000"}}.GreyPalette()
+		if err == nil {
+			t.Errorf("GreyPalette accepted %q", bad)
 		}
 	}
 }

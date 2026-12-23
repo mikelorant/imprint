@@ -108,8 +108,9 @@ type DestinationConfig struct {
 	Path string `yaml:"path,omitempty"`
 }
 
-// Load reads pipeline.yaml from packageDir and fills in omitted defaults,
-// except MaxBytes and JavaScript. It does not expand ${VAR} references.
+// Load reads pipeline.yaml from packageDir, fills in omitted defaults, except
+// MaxBytes and JavaScript, and validates the result. It does not expand ${VAR}
+// references or read the files the configuration names.
 func Load(packageDir string) (Config, error) {
 	root, err := os.OpenRoot(packageDir)
 	if err != nil {
@@ -125,6 +126,9 @@ func Load(packageDir string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: %w", fileName, err)
 	}
 	cfg.applyDefaults()
+	if err := cfg.validate(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", fileName, err)
+	}
 	return cfg, nil
 }
 
