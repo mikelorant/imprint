@@ -26,6 +26,32 @@ tasks:
     cmds:
       - go vet -tags {{.TAGS}} ./...
 
+  test:linux:
+    desc: Run all tests on linux/arm64 in a local Go image
+    vars:
+      IMAGE: '{{.IMAGE | default "golang:1.27-bookworm"}}'
+      # Container caches; the module cache is shared with the host's.
+      CACHE: '{{.CACHE | default ".task/linux"}}'
+      MODCACHE:
+        sh: go env GOMODCACHE
+    cmds:
+      - mkdir -p '{{.CACHE}}/build' '{{.CACHE}}/tmp'
+      - >-
+        docker run --rm --pull never --network none --platform linux/arm64
+        --user "$(id -u):$(id -g)"
+        -v "$PWD:/src" -v '{{.MODCACHE}}:/mod' -w /src
+        -e HOME=/src/{{.CACHE}} -e GOCACHE=/src/{{.CACHE}}/build
+        -e TMPDIR=/src/{{.CACHE}}/tmp -e GOMODCACHE=/mod
+        -e GOFLAGS=-modcacherw -e GOPROXY=off -e CGO_ENABLED=0
+        {{.IMAGE}} go test -count=1 -tags {{.TAGS}} {{.CLI_ARGS}} ./...
+
+  measure:
+    desc: Record binary sizes, timings and peak memory (macOS)
+    vars:
+      OUT: '{{.OUT | default "bin/measure"}}'
+    cmds:
+      - TAGS={{.TAGS}} scripts/measure.sh '{{.OUT}}'
+
   preview:
     desc: Render the weight fixture to bin/weight.png
     env:
