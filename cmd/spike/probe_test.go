@@ -294,6 +294,35 @@ func TestProbePathEscapeBlocked(t *testing.T) {
 	}
 }
 
+// The script parser loads a file: source map itself, outside packageFetcher.
+// The marker in a stack trace proves a file outside the package was read.
+func TestProbeSourceMapEscape(t *testing.T) {
+	const marker = "LEAKED-OUTSIDE-PACKAGE"
+	outside := writeFiles(t, map[string]string{
+		"outside.map": `{"version":3,"sources":["` + marker + `"],"names":[],"mappings":"AAAA"}`,
+	})
+	script := `console.log("ran " + new Error().stack)
+//# sourceMappingURL=file://` + filepath.ToSlash(filepath.Join(outside, "outside.map"))
+
+	for name, files := range map[string]map[string]string{
+		"external script": {"index.html": `<script src="s.js"></script>`, "s.js": script},
+		"eval":            {"index.html": fmt.Sprintf(`<script>eval(%q);</script>`, script)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := renderPackage(t, writeFiles(t, files), "index.html")
+			log := strings.Join(res.Log, "\n")
+			// Without this, a script that never ran would look like a fix.
+			if !strings.Contains(log, "ran ") {
+				t.Fatalf("script did not run; log: %q", res.Log)
+			}
+			if strings.Contains(log, marker) {
+				t.Skipf("FINDING: sourceMappingURL=file: reads a file outside the package; "+
+					"deferred by the user, to be fixed as an M1 gate; log: %q", res.Log)
+			}
+		})
+	}
+}
+
 func TestProbeScriptTimeout(t *testing.T) {
 	const timeout = 4 * time.Second
 	start := time.Now()

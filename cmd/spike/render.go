@@ -46,8 +46,10 @@ type renderResult struct {
 	Log []string
 }
 
-// packageFetcher is the render's only source of bytes: it serves files under
-// the package root and refuses everything else.
+// packageFetcher answers every URL the engine requests: it serves files under
+// the package root and refuses everything else. It is not the only way a page
+// reaches the filesystem: the script parser opens a sourceMappingURL=file: path
+// itself (see docs/m0-renderer.md), so packages must be trusted.
 type packageFetcher struct {
 	root *os.Root // refuses ".." and symlinks that leave the root
 

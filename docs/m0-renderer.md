@@ -92,6 +92,23 @@ stipple and month boundaries are identical.
 | The default colour scheme is dark | Request light |
 | The output can grow taller than the viewport | Fail when the size is not as requested; there is no crop option |
 
+### Scripts can open files outside the package
+
+**Packages must be trusted.** The engine's JavaScript parser (`goja`) loads
+the source map named by a `//# sourceMappingURL=file://…` comment with its
+own file read. That bypasses `Engine.Fetcher`, `Engine.Client` and `os.Root`,
+in external scripts, inline scripts and `eval` strings alike.
+
+- Any file the process can read is opened. Its contents reach the page (in
+  stack traces) only if it parses as a source map.
+- A FIFO blocks the parser until the render deadline, and a device such as
+  `/dev/zero` could exhaust memory (not tried).
+
+`TestProbeSourceMapEscape` reproduces the read and skips while it is possible.
+The user agreed to defer the fix. **M1 gate:** disable source-map file loading
+(a patched or upstream `goja` or engine; stripping the comment in the fetcher
+would miss `eval`) before M1 accepts any package.
+
 ### Failures that do not fail the run
 
 The command exits 0 and writes a PNG after any of these, reporting them only
