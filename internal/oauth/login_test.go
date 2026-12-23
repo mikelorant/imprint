@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,32 @@ import (
 
 	"github.com/mikelorant/imprint/internal/tokenstore"
 )
+
+func TestMain(m *testing.M) {
+	var mu sync.Mutex
+	var unexpected []string
+	prev := openURL
+	openURL = func(_ context.Context, rawURL string) error {
+		mu.Lock()
+		unexpected = append(unexpected, rawURL)
+		mu.Unlock()
+		return errors.New("test attempted to invoke default browser opener")
+	}
+	code := m.Run()
+	openURL = prev
+	mu.Lock()
+	calls := unexpected
+	mu.Unlock()
+	if len(calls) > 0 {
+		for _, u := range calls {
+			_, _ = fmt.Fprintf(os.Stderr, "FAIL: unexpected browser open attempt: %s\n", u)
+		}
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 func freeLoopbackPort(t *testing.T) int {
 	t.Helper()
@@ -217,6 +244,7 @@ func TestLoginManualPasteURLAndStateCheck(t *testing.T) {
 	// Mismatched state in pasted callback URL is rejected.
 	err := client.Login(context.Background(), LoginOptions{
 		TargetURL: "https://api.example.com/data",
+		NoBrowser: true,
 		Timeout:   2 * time.Second,
 		Input:     strings.NewReader("https://redirect.example.com/callback?state=bad&code=manual-code-ok\n"),
 	})
@@ -585,4 +613,53 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func TestLoginDefaultOpenerCallsStub(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "acc-stub",
+			"refresh_token": "ref-stub",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	var called int
+	var gotURL string
+	prev := openURL
+	openURL = func(_ context.Context, rawURL string) error {
+		called++
+		gotURL = rawURL
+		return nil
+	}
+	t.Cleanup(func() { openURL = prev })
+
+	store := newTestStore(t, "default-opener")
+	client := &OAuth2{
+		Config: Config{
+			Name:         "default-opener",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			AuthorizeURL: "https://auth.example.com/authorize",
+			TokenURL:     tokenSrv.URL + "/token",
+			RedirectURL:  "https://redirect.example.com/callback",
+			PKCE:         true,
+		},
+		Store: store,
+	}
+
+	err := client.Login(context.Background(), LoginOptions{
+		TargetURL: "https://api.example.com/data",
+		Timeout:   2 * time.Second,
+		Input:     strings.NewReader("code-stub\n"),
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if called != 1 {
+		t.Fatalf("default opener called %d times, want 1", called)
+	}
+	if !strings.HasPrefix(gotURL, "https://auth.example.com/authorize?") {
+		t.Fatalf("default opener URL = %q, want authorize URL", gotURL)
+	}
 }

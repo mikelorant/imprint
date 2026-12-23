@@ -163,7 +163,7 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 	if !opts.NoBrowser && !opts.Manual {
 		opener := opts.OpenURL
 		if opener == nil {
-			opener = defaultOpenURL
+			opener = openURL
 		}
 		if err := opener(loginCtx, authorizeURL); err != nil {
 			outPrintf("Could not open browser automatically; open the authorize URL above manually.\n")
@@ -434,6 +434,8 @@ func parsePastedInput(raw, expectedState string, secrets *secretCollector) (stri
 	secrets.addEncoded(1, raw)
 	return raw, nil
 }
+
+var openURL = defaultOpenURL
 
 func defaultOpenURL(_ context.Context, rawURL string) error {
 	var cmd *exec.Cmd
