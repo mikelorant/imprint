@@ -62,14 +62,15 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 37 pass, 10 skip |
-| linux/arm64 | 37 pass, 10 skip; golden image identical (0 pixels differ) |
+| darwin/arm64 | 65 pass, 20 skip; golden image identical |
+| linux/arm64 | Not run since renders became strict; before that, 37 pass, 10 skip and an identical golden image |
 | linux/amd64 | Built only, not run |
 
-The ten skips are the engine findings for ES modules, stylesheet-relative
-font URLs, inline `@import` and the source-map file read (`file:` URL and
-relative path, each from an external script, an inline script and `eval`, and
-an absolute path from an external script).
+Ten skips are the engine findings for ES modules, stylesheet-relative font
+URLs, inline `@import` and the source-map file read (`file:` URL and relative
+path, each from an external script, an inline script and `eval`, and an
+absolute path from an external script). The other ten are the failures that go
+undetected (below).
 
 ### Comparison with the legacy renderer
 
@@ -84,19 +85,21 @@ stipple and month boundaries are identical.
 | Limitation | Workaround in the spike |
 | --- | --- |
 | `<script>`, `fetch()` and XHR load only over `http(s)`, not from files | Serve the package from `http://package.invalid/` through `Engine.Fetcher` and `Engine.Client` |
-| Local ES modules do not run with `webengine_nonet` | Use classic scripts |
+| External ES modules never load with `webengine_nonet`, and the engine reports success | Use classic scripts; any module script fails the run |
 | `@font-face` URLs in an external stylesheet resolve against the document | Keep the stylesheet at the package root |
 | `@import` in an inline `<style>` is not loaded | Use `<link>` |
 | SVG has no `<text>` or `<pattern>` (engine README) | HTML labels; a 4x4 PNG tile for the stipple |
 | SVG rasters above 250,000 pixels are drawn smaller and stretched; the plot is 254,848 | Draw shapes as whole-pixel boxes, no SVG |
 | Text layout does not match the legacy hinted, whole-pixel advances | One box per character |
 | Scripts have no timezone setting; `Date` reads `time.Local` | Set `time.Local` for the whole process |
+| Most failures are only logged, and some not even that | Fail on the log and on refused URLs (below) |
 | The default colour scheme is dark | Request light |
 | The output can grow taller than the viewport | Fail when the size is not as requested; there is no crop option |
 
 ### Scripts can open files outside the package
 
-**Packages must be trusted.** The engine's JavaScript parser (`goja`) loads
+**Known security issue, to be addressed later. Packages must be trusted.** The
+app is for internal use only. The engine's JavaScript parser (`goja`) loads
 the source map named by a `//# sourceMappingURL=…` comment on a script's last
 line with its own file read, bypassing `Engine.Fetcher`, `Engine.Client` and
 `os.Root`. External scripts, inline scripts, `eval` and `Function` strings are
@@ -119,21 +122,59 @@ read.
   `/dev/zero` could exhaust memory (not tried).
 
 `TestProbeSourceMapEscape` reproduces the read and skips while it is possible.
-The user agreed to defer the fix. **M1 gate:** disable source-map file loading
-(a patched or upstream `goja` or engine; stripping the comment in the fetcher
-would miss `eval`) before M1 accepts any package.
+The fix is deferred and does not gate M1. A fix would have to disable
+source-map file loading in `goja` or the engine; stripping the comment in the
+fetcher would miss `eval`. `goja` is not patched.
 
-### Failures that do not fail the run
+### What fails the run
 
-The command exits 0 and writes a PNG after any of these, reporting them only
-on stderr:
+Script errors and missing assets fail the run: `render` returns an error, and
+the command exits non-zero and writes no image. It fails on:
 
-- a script error;
-- a single endless loop, interrupted when the script budget runs out;
-- a missing or refused asset, including a font.
+- any diagnostic of the engine's own (`engine: …` in the log): a syntax error,
+  an exception from a script, timer, event listener, XHR handler, worker or
+  iframe, an interrupted script, the timer-job cap, an oversized script, or
+  any module script;
+- any URL the fetcher did not serve: a missing, oversized or external script,
+  stylesheet, `@import`, font, image, background image, iframe or `fetch()`,
+  and every method but GET;
+- a render that lasts as long as the script budget, because the engine then
+  drops the remaining scripts and timers without a diagnostic;
+- the whole render deadline, or an output of the wrong size.
 
-M1 must decide which of these stop the pipeline, since HANDOFF section 2
-requires a failed stage to stop before delivery.
+Console output never fails the run, `console.error` and caught exceptions
+included. The weight chart's "need at least two readings" is one such line, so
+it still renders.
+
+The rules are strict in three ways a package author may not expect. A missing
+font fails the run even if no text uses it or a later `src` in the same rule
+loads. A module script fails even when it is inline and would work, because the
+engine's log does not tell it apart from one whose imports are missing. A slow
+render can fail on the script budget although every script finished.
+
+The engine's other diagnostics (the heap guard, the script cap, a skipped
+re-layout, recovered panics) carry the same prefix and so should fail the run,
+but no test provokes them.
+
+### Failures that go undetected
+
+The run succeeds, with nothing in the log, after any of these.
+`TestProbeUndetectedFailures` skips on each:
+
+- a rejected promise, including **any exception in a `.then` callback or an
+  `async` function**;
+- a corrupt image or font, or a `font-family` that no `@font-face` declares:
+  the text falls back silently;
+- a `data:` or `file:` URL in `<script src>`, which does not run;
+- a `file:` stylesheet or image, which does not load;
+- an inline handler such as `<body onload="…">`, which never runs.
+
+Read from the engine source but not tested: it also silently skips a font
+whose `format()` it does not support and raster images past the first 40,
+truncates oversized stylesheets and fonts, and rejects requests from scripts
+past the first 100, which only a promise reports.
+
+So a successful run does not prove the page is complete. Check the image.
 
 ### Stalled renders
 
@@ -150,9 +191,13 @@ for a CLI that renders once and exits, but not for a long-running process.
 - Content packages use classic scripts, a root-level stylesheet and `<link>`.
 - Draw pixel-exact graphics as positioned boxes; do not depend on SVG.
 - Serve only regular files inside the package, up to 16 MiB each, through
-  `os.Root`. Refuse all other URLs and every method but GET. A non-GET
-  request is not listed among the refused URLs.
-- Treat packages as trusted code. This is not a sandbox.
+  `os.Root`. Refuse all other URLs and every method but GET.
+- Script errors and missing assets fail the run; no image is written.
+- Treat packages as trusted code. This is not a sandbox. The source-map file
+  read is a known security issue, accepted for now as the app is internal.
+- The chart's history window defaults to the range of the data, and the
+  timezone comes from the terminal environment. Both are being implemented
+  separately from this document's renderer changes.
 - Quantise to the four shades without dithering and write a 2-bit indexed
   PNG.
 
@@ -162,9 +207,11 @@ for a CLI that renders once and exits, but not for a long-running process.
 
 - Input is normalised JSON (`title`, `unit`, `readings`), not Withings
   measure groups. The title and unit come from the data, not from code.
-- The 8-month history window is fixed in `chart.js`, not a parameter.
+- The 8-month history window is fixed in `chart.js`, not a parameter. It is to
+  default to the data range instead (see Decisions).
 - The footer uses the `-generated-at` and `-timezone` values, not the clock
-  and zone of the host (the time still defaults to now, the zone to UTC).
+  and zone of the host (the time still defaults to now, the zone to UTC). The
+  zone is to come from the terminal environment instead (see Decisions).
 - Fewer than two readings draws "Not enough readings" and exits 0; the legacy
   renderer returns an error.
 - A zero value range is widened by 5 instead of dividing by zero.
@@ -178,7 +225,7 @@ for a CLI that renders once and exits, but not for a long-running process.
 - **Month-label overlap and endpoint-label collisions are not guarded.**
   November and December nearly touch in the fixture, as in the legacy image.
   A short first or last month could overlap, and an endpoint label can cross
-  the series.
+  the series. The label collisions are being fixed separately.
 - Repeated timestamps are kept and drawn, as before.
 - Month bands start at the first reading of each month and the history
   window follows the legacy rule, as the section asks.
