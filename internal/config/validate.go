@@ -171,6 +171,137 @@ func (s SourceConfig) ExpandURL(lookup func(string) (string, bool)) (string, err
 	return expanded, nil
 }
 
+// ExpandHTTP returns a copy of s with its ${VAR} references expanded in URL
+// (re-validated as https or loopback http), Headers, Query, Form and string
+// leaves in JSON. It does not expand Auth; call Auth.Expand separately. Its
+// errors do not repeat secret values.
+func (s SourceConfig) ExpandHTTP(lookup func(string) (string, bool)) (SourceConfig, error) {
+	out := s
+	urlVal, err := s.ExpandURL(lookup)
+	if err != nil {
+		return SourceConfig{}, fmt.Errorf("source.url: %w", err)
+	}
+	out.URL = urlVal
+	if s.Headers != nil {
+		headers := make(map[string]string, len(s.Headers))
+		for k, v := range s.Headers {
+			expanded, err := ExpandEnv(v, lookup)
+			if err != nil {
+				return SourceConfig{}, fmt.Errorf("source.headers: %w", err)
+			}
+			if err := validateHeader(k, expanded, s.Auth != nil); err != nil {
+				return SourceConfig{}, fmt.Errorf("source.headers: %w", err)
+			}
+			headers[k] = expanded
+		}
+		out.Headers = headers
+	}
+	if s.Query != nil {
+		query, err := expandStringMap(s.Query, lookup)
+		if err != nil {
+			return SourceConfig{}, fmt.Errorf("source.query: %w", err)
+		}
+		out.Query = query
+	}
+	if s.Form != nil {
+		form, err := expandStringMap(s.Form, lookup)
+		if err != nil {
+			return SourceConfig{}, fmt.Errorf("source.form: %w", err)
+		}
+		out.Form = form
+	}
+	if s.JSON != nil {
+		jsonVal, err := expandJSONValue(s.JSON, lookup)
+		if err != nil {
+			return SourceConfig{}, fmt.Errorf("source.json: %w", err)
+		}
+		out.JSON = jsonVal
+	}
+	return out, nil
+}
+
+// Expand returns a copy of a with its ${VAR} references expanded in ClientID,
+// ClientSecret, AuthorizeParams and TokenParams only. Static fields
+// (AuthorizeURL, TokenURL, RedirectURL, Scope, Name, TokenRoot,
+// TokenStatusField, TokenStatusOK, ClientAuth, PKCE) are never expanded.
+func (a AuthConfig) Expand(lookup func(string) (string, bool)) (AuthConfig, error) {
+	out := a
+	clientID, err := ExpandEnv(a.ClientID, lookup)
+	if err != nil {
+		return AuthConfig{}, fmt.Errorf("source.auth.client_id: %w", err)
+	}
+	out.ClientID = clientID
+	if a.ClientSecret != "" {
+		secret, err := ExpandEnv(a.ClientSecret, lookup)
+		if err != nil {
+			return AuthConfig{}, fmt.Errorf("source.auth.client_secret: %w", err)
+		}
+		out.ClientSecret = secret
+	}
+	if out.ClientAuth == "basic" && out.ClientSecret == "" {
+		return AuthConfig{}, errors.New("source.auth.client_auth: basic requires client_secret")
+	}
+	if !out.PKCEEnabled() && out.ClientSecret == "" {
+		return AuthConfig{}, errors.New("source.auth.pkce: cannot be false without client_secret")
+	}
+	if a.AuthorizeParams != nil {
+		params, err := expandStringMap(a.AuthorizeParams, lookup)
+		if err != nil {
+			return AuthConfig{}, fmt.Errorf("source.auth.authorize_params: %w", err)
+		}
+		out.AuthorizeParams = params
+	}
+	if a.TokenParams != nil {
+		params, err := expandStringMap(a.TokenParams, lookup)
+		if err != nil {
+			return AuthConfig{}, fmt.Errorf("source.auth.token_params: %w", err)
+		}
+		out.TokenParams = params
+	}
+	return out, nil
+}
+
+func expandStringMap(in map[string]string, lookup func(string) (string, bool)) (map[string]string, error) {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		expanded, err := ExpandEnv(v, lookup)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = expanded
+	}
+	return out, nil
+}
+
+func expandJSONValue(v any, lookup func(string) (string, bool)) (any, error) {
+	switch val := v.(type) {
+	case string:
+		return ExpandEnv(val, lookup)
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			expanded, err := expandJSONValue(item, lookup)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = expanded
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			expanded, err := expandJSONValue(item, lookup)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = expanded
+		}
+		return out, nil
+	default:
+		return val, nil
+	}
+}
+
 func (a AuthConfig) validate() error {
 	if a.Type != "oauth2" {
 		return errors.New("type: must be oauth2")
@@ -211,10 +342,28 @@ func (a AuthConfig) validate() error {
 	if a.ClientAuth == "basic" && a.ClientSecret == "" {
 		return errors.New("client_auth: basic requires client_secret")
 	}
+	if !a.PKCEEnabled() && a.ClientSecret == "" {
+		return errors.New("pkce: cannot be false without client_secret")
+	}
 	if a.TokenRoot != "" {
 		if err := validateDotPath(a.TokenRoot); err != nil {
 			return fmt.Errorf("token_root: %w", err)
 		}
+	}
+	if a.TokenStatusField != "" {
+		if err := validateDotPath(a.TokenStatusField); err != nil {
+			return fmt.Errorf("token_status_field: %w", err)
+		}
+		if a.TokenStatusOK == nil {
+			return errors.New("token_status_ok: required with token_status_field")
+		}
+		switch a.TokenStatusOK.(type) {
+		case int64, string, bool:
+		default:
+			return errors.New("token_status_ok: must be an integer, string or boolean")
+		}
+	} else if a.TokenStatusOK != nil {
+		return errors.New("token_status_ok: requires token_status_field")
 	}
 	for key := range a.AuthorizeParams {
 		if reservedAuthorizeParams[key] {

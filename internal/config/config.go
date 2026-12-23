@@ -100,21 +100,30 @@ type SourceConfig struct {
 	MaxBytes *int64            `yaml:"max_bytes,omitempty"` // nil means the source's own limit
 }
 
-// AuthConfig configures authentication for an HTTP source. ClientID and
-// ClientSecret keep their ${VAR} references; see ExpandEnv.
+// AuthConfig configures authentication for an HTTP source. ClientID,
+// ClientSecret, AuthorizeParams and TokenParams keep their ${VAR} references;
+// see Expand.
 type AuthConfig struct {
-	Type            string            `yaml:"type"`
-	Name            string            `yaml:"name"`
-	ClientID        string            `yaml:"client_id"`               // secret: keep out of errors and logs
-	ClientSecret    string            `yaml:"client_secret,omitempty"` // secret: keep out of errors and logs
-	AuthorizeURL    string            `yaml:"authorize_url"`           // secret: keep out of errors and logs
-	TokenURL        string            `yaml:"token_url"`               // secret: keep out of errors and logs
-	RedirectURL     string            `yaml:"redirect_url,omitempty"`
-	Scope           string            `yaml:"scope,omitempty"`
-	TokenParams     map[string]string `yaml:"token_params,omitempty"`
-	TokenRoot       string            `yaml:"token_root,omitempty"`
-	AuthorizeParams map[string]string `yaml:"authorize_params,omitempty"`
-	ClientAuth      string            `yaml:"client_auth,omitempty"`
+	Type             string            `yaml:"type"`
+	Name             string            `yaml:"name"`
+	ClientID         string            `yaml:"client_id"`               // secret: keep out of errors and logs
+	ClientSecret     string            `yaml:"client_secret,omitempty"` // secret: keep out of errors and logs
+	AuthorizeURL     string            `yaml:"authorize_url"`           // secret: keep out of errors and logs
+	TokenURL         string            `yaml:"token_url"`               // secret: keep out of errors and logs
+	RedirectURL      string            `yaml:"redirect_url,omitempty"`
+	Scope            string            `yaml:"scope,omitempty"`
+	TokenParams      map[string]string `yaml:"token_params,omitempty"`
+	TokenRoot        string            `yaml:"token_root,omitempty"`
+	TokenStatusField string            `yaml:"token_status_field,omitempty"`
+	TokenStatusOK    any               `yaml:"token_status_ok,omitempty"`
+	AuthorizeParams  map[string]string `yaml:"authorize_params,omitempty"`
+	ClientAuth       string            `yaml:"client_auth,omitempty"`
+	PKCE             *bool             `yaml:"pkce,omitempty"` // read with PKCEEnabled
+}
+
+// PKCEEnabled reports whether PKCE (S256) is used, which is the default.
+func (a AuthConfig) PKCEEnabled() bool {
+	return a.PKCE == nil || *a.PKCE
 }
 
 // TransformConfig says how input is normalised.
@@ -244,6 +253,17 @@ func decode(data []byte) (Config, error) {
 	if err := checkNodes(data); err != nil {
 		return Config{}, err
 	}
+	if cfg.Source.Auth != nil && cfg.Source.Auth.TokenStatusOK != nil {
+		switch v := cfg.Source.Auth.TokenStatusOK.(type) {
+		case int:
+			cfg.Source.Auth.TokenStatusOK = int64(v)
+		case uint64:
+			if v > math.MaxInt64 {
+				return Config{}, errors.New("source.auth.token_status_ok: integer overflows int64")
+			}
+			cfg.Source.Auth.TokenStatusOK = int64(v)
+		}
+	}
 	return cfg, nil
 }
 
@@ -263,6 +283,7 @@ func checkNodes(data []byte) error {
 			Auth     struct {
 				TokenParams     yaml.Node `yaml:"token_params"`
 				AuthorizeParams yaml.Node `yaml:"authorize_params"`
+				TokenStatusOK   yaml.Node `yaml:"token_status_ok"`
 			} `yaml:"auth"`
 		} `yaml:"source"`
 		Render struct {
@@ -329,6 +350,14 @@ func checkNodes(data []byte) error {
 	if !nodes.Source.JSON.IsZero() {
 		if err := checkJSONNode(&nodes.Source.JSON, "source.json"); err != nil {
 			return err
+		}
+	}
+	if !nodes.Source.Auth.TokenStatusOK.IsZero() {
+		value := resolveAlias(&nodes.Source.Auth.TokenStatusOK)
+		switch value.ShortTag() {
+		case "!!int", "!!str", "!!bool":
+		default:
+			return fmt.Errorf("line %d: source.auth.token_status_ok: must be an integer, string or boolean", value.Line)
 		}
 	}
 	return nil

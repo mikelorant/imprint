@@ -804,6 +804,15 @@ func TestLoadRejectsInvalidHTTPSource(t *testing.T) {
 		{"auth bad token_root empty segment", httpSourceYAML(goodURL + goodAuth + "    token_root: a..b\n"), "auth.token_root: must be dot-separated non-empty segments"},
 		{"auth reserved authorize_params", httpSourceYAML(goodURL + goodAuth + "    authorize_params:\n      code_challenge: x\n"), `auth.authorize_params: "code_challenge" is reserved`},
 		{"auth reserved token_params", httpSourceYAML(goodURL + goodAuth + "    token_params:\n      refresh_token: x\n"), `auth.token_params: "refresh_token" is reserved`},
+		{"auth pkce false without secret", httpSourceYAML(goodURL + goodAuth + "    pkce: false\n"), "auth.pkce: cannot be false without client_secret"},
+		{"auth token_status_field without ok", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n"), "auth.token_status_ok: required with token_status_field"},
+		{"auth token_status_ok without field", httpSourceYAML(goodURL + goodAuth + "    token_status_ok: 0\n"), "auth.token_status_ok: requires token_status_field"},
+		{"auth bad token_status_field", httpSourceYAML(goodURL + goodAuth + "    token_status_field: a..b\n    token_status_ok: 0\n"), "auth.token_status_field: must be dot-separated non-empty segments"},
+		{"auth token_status_ok float", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n    token_status_ok: 1.5\n"), "source.auth.token_status_ok: must be an integer, string or boolean"},
+		{"auth token_status_ok null", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n    token_status_ok: null\n"), "source.auth.token_status_ok: must be an integer, string or boolean"},
+		{"auth token_status_ok map", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n    token_status_ok: {a: 1}\n"), "source.auth.token_status_ok: must be an integer, string or boolean"},
+		{"auth token_status_ok list", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n    token_status_ok: [0]\n"), "source.auth.token_status_ok: must be an integer, string or boolean"},
+		{"auth token_status_ok uint64 overflow", httpSourceYAML(goodURL + goodAuth + "    token_status_field: status\n    token_status_ok: 9223372036854775808\n"), "source.auth.token_status_ok: integer overflows int64"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -889,4 +898,168 @@ func TestLoadHTTPSourceErrorsDoNotEchoSecrets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadAuthStatusAndPKCE(t *testing.T) {
+	const (
+		goodURL  = "  url: https://api.example.invalid/data\n"
+		goodAuth = "  auth:\n    type: oauth2\n    name: svc\n    client_id: cid\n    client_secret: sec\n    authorize_url: https://auth.example.invalid/a\n    token_url: https://auth.example.invalid/t\n"
+	)
+	for name, tc := range map[string]struct {
+		extra  string
+		wantOK any
+		pkce   bool
+	}{
+		"default pkce true": {"", nil, true},
+		"pkce false":        {"    pkce: false\n", nil, false},
+		"int status":        {"    token_status_field: body.status\n    token_status_ok: 0\n", int64(0), true},
+		"string status":     {"    token_status_field: status\n    token_status_ok: \"0\"\n", "0", true},
+		"bool status":       {"    token_status_field: ok\n    token_status_ok: true\n", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Load(writePackage(t, httpSourceYAML(goodURL+goodAuth+tc.extra)))
+			if err != nil {
+				t.Fatalf("Load error = %v", err)
+			}
+			if got.Source.Auth.PKCEEnabled() != tc.pkce {
+				t.Errorf("PKCEEnabled() = %v, want %v", got.Source.Auth.PKCEEnabled(), tc.pkce)
+			}
+			if !reflect.DeepEqual(got.Source.Auth.TokenStatusOK, tc.wantOK) {
+				t.Errorf("TokenStatusOK = %#v (%T), want %#v (%T)", got.Source.Auth.TokenStatusOK, got.Source.Auth.TokenStatusOK, tc.wantOK, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestSourceExpandHTTP(t *testing.T) {
+	env := map[string]string{
+		"BASE":  "https://api.example.invalid",
+		"TOK":   "s3cret-tok",
+		"USER":  "u1",
+		"ACT":   "getmeas",
+		"RANGE": "7d",
+		"BAD":   "http://example.invalid/s3cret",
+		"CRLF":  "ok\r\nInjected: 1",
+	}
+	lookup := func(name string) (string, bool) { v, ok := env[name]; return v, ok }
+
+	src := SourceConfig{
+		Type:    "http",
+		URL:     "${BASE}/measure",
+		Method:  "POST",
+		Headers: map[string]string{"X-Token": "${TOK}"},
+		Query:   map[string]string{"user": "${USER}"},
+		Form:    map[string]string{"action": "${ACT}"},
+		JSON: map[string]any{
+			"range": "${RANGE}",
+			"count": 3,
+			"list":  []any{"${ACT}", map[string]any{"nested": "${USER}"}},
+		},
+		Auth: &AuthConfig{ClientID: "${UNEXPANDED}"},
+	}
+
+	got, err := src.ExpandHTTP(lookup)
+	if err != nil {
+		t.Fatalf("ExpandHTTP error = %v", err)
+	}
+	if got.URL != "https://api.example.invalid/measure" {
+		t.Errorf("URL = %q", got.URL)
+	}
+	if got.Headers["X-Token"] != "s3cret-tok" || src.Headers["X-Token"] != "${TOK}" {
+		t.Errorf("Headers = %v (orig %v)", got.Headers, src.Headers)
+	}
+	if got.Query["user"] != "u1" || src.Query["user"] != "${USER}" {
+		t.Errorf("Query = %v (orig %v)", got.Query, src.Query)
+	}
+	if got.Form["action"] != "getmeas" || src.Form["action"] != "${ACT}" {
+		t.Errorf("Form = %v (orig %v)", got.Form, src.Form)
+	}
+	wantJSON := map[string]any{
+		"range": "7d",
+		"count": 3,
+		"list":  []any{"getmeas", map[string]any{"nested": "u1"}},
+	}
+	if !reflect.DeepEqual(got.JSON, wantJSON) {
+		t.Errorf("JSON = %#v, want %#v", got.JSON, wantJSON)
+	}
+	if src.JSON.(map[string]any)["range"] != "${RANGE}" {
+		t.Errorf("original JSON was mutated: %#v", src.JSON)
+	}
+	if got.Auth.ClientID != "${UNEXPANDED}" {
+		t.Errorf("ExpandHTTP modified Auth.ClientID = %q", got.Auth.ClientID)
+	}
+
+	t.Run("rejects bad expanded URL without echo", func(t *testing.T) {
+		bad := SourceConfig{Type: "http", URL: "${BAD}"}
+		if _, err := bad.ExpandHTTP(lookup); err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("ExpandHTTP error = %v, want error without secret", err)
+		}
+	})
+	t.Run("rejects CRLF in expanded header", func(t *testing.T) {
+		bad := SourceConfig{Type: "http", URL: "${BASE}/ok", Headers: map[string]string{"X-Test": "${CRLF}"}}
+		if _, err := bad.ExpandHTTP(lookup); err == nil || !strings.Contains(err.Error(), "CR, LF or NUL") {
+			t.Errorf("ExpandHTTP error = %v, want CR, LF or NUL error", err)
+		}
+	})
+}
+
+func TestAuthExpand(t *testing.T) {
+	env := map[string]string{
+		"CID":   "client-123",
+		"CSEC":  "s3cret-val",
+		"AP":    "consent",
+		"TP":    "requesttoken",
+		"EMPTY": "",
+	}
+	lookup := func(name string) (string, bool) { v, ok := env[name]; return v, ok }
+
+	pkce := false
+	auth := AuthConfig{
+		Type:             "oauth2",
+		Name:             "svc",
+		ClientID:         "${CID}",
+		ClientSecret:     "${CSEC}",
+		AuthorizeURL:     "https://auth.example.invalid/${UNSET}",
+		TokenURL:         "https://token.example.invalid/${UNSET}",
+		RedirectURL:      "http://127.0.0.1:9876/${UNSET}",
+		Scope:            "${UNSET}",
+		TokenRoot:        "${UNSET}",
+		TokenStatusField: "${UNSET}",
+		TokenStatusOK:    "${UNSET}",
+		AuthorizeParams:  map[string]string{"prompt": "${AP}"},
+		TokenParams:      map[string]string{"action": "${TP}"},
+		ClientAuth:       "basic",
+		PKCE:             &pkce,
+	}
+
+	got, err := auth.Expand(lookup)
+	if err != nil {
+		t.Fatalf("Expand error = %v", err)
+	}
+	if got.ClientID != "client-123" || got.ClientSecret != "s3cret-val" {
+		t.Errorf("credentials = %q / %q", got.ClientID, got.ClientSecret)
+	}
+	if got.AuthorizeParams["prompt"] != "consent" || auth.AuthorizeParams["prompt"] != "${AP}" {
+		t.Errorf("AuthorizeParams = %v (orig %v)", got.AuthorizeParams, auth.AuthorizeParams)
+	}
+	if got.TokenParams["action"] != "requesttoken" || auth.TokenParams["action"] != "${TP}" {
+		t.Errorf("TokenParams = %v (orig %v)", got.TokenParams, auth.TokenParams)
+	}
+	if got.Scope != "${UNSET}" || got.AuthorizeURL != "https://auth.example.invalid/${UNSET}" || got.TokenURL != "https://token.example.invalid/${UNSET}" {
+		t.Errorf("static fields were expanded: %+v", got)
+	}
+
+	t.Run("rejects empty expanded secret for basic auth", func(t *testing.T) {
+		a := AuthConfig{ClientID: "c", ClientSecret: "${EMPTY}", ClientAuth: "basic"}
+		if _, err := a.Expand(lookup); err == nil || !strings.Contains(err.Error(), "basic requires client_secret") {
+			t.Errorf("Expand error = %v", err)
+		}
+	})
+	t.Run("rejects empty expanded secret for pkce false", func(t *testing.T) {
+		f := false
+		a := AuthConfig{ClientID: "c", ClientSecret: "${EMPTY}", ClientAuth: "body", PKCE: &f}
+		if _, err := a.Expand(lookup); err == nil || !strings.Contains(err.Error(), "pkce: cannot be false without client_secret") {
+			t.Errorf("Expand error = %v", err)
+		}
+	})
 }
