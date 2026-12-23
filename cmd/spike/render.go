@@ -29,6 +29,10 @@ const packageHost = "package.invalid"
 // maxAssetBytes bounds a single package file.
 const maxAssetBytes = 16 << 20
 
+// engineLogPrefix starts every diagnostic of the engine's own. A console line
+// starts with its level ("log: ", "error: "), so a page cannot forge one.
+const engineLogPrefix = "engine: "
+
 type renderOptions struct {
 	Dir     string // package root
 	HTML    string // document path, relative to Dir
@@ -62,11 +66,15 @@ type packageFetcher struct {
 func (p *packageFetcher) read(u *url.URL) ([]byte, error) {
 	data, err := p.readFile(u)
 	if err != nil {
-		p.mu.Lock()
-		p.refused = append(p.refused, u.String())
-		p.mu.Unlock()
+		p.refuse(u)
 	}
 	return data, err
+}
+
+func (p *packageFetcher) refuse(u *url.URL) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refused = append(p.refused, u.String())
 }
 
 func (p *packageFetcher) readFile(u *url.URL) ([]byte, error) {
@@ -113,6 +121,7 @@ func (p *packageFetcher) fetch(_ context.Context, rawURL string) ([]byte, string
 // and XHR without consulting Engine.Fetcher.
 func (p *packageFetcher) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet {
+		p.refuse(req.URL)
 		return nil, fmt.Errorf("method %s is not allowed", req.Method)
 	}
 	data, err := p.read(req.URL)
@@ -138,8 +147,34 @@ func (p *packageFetcher) logLine(line string) {
 	p.log = append(p.log, line)
 }
 
-// render draws the package document at exactly Width x Height. The result
-// carries diagnostics even when the output height is wrong.
+// failures reports what went wrong in a render the engine completed anyway: its
+// own diagnostics, assets it did not get, and a render long enough to have
+// spent the script budget, after which the engine drops remaining scripts and
+// timers without a word. Console output is not a failure. What the engine
+// hides altogether is listed in docs/m0-renderer.md.
+//
+// Every diagnostic counts, including "modules: bundled": the engine reports
+// success for a module script whose imports, or own src, it could not fetch.
+func failures(log, refused []string, took, scriptBudget time.Duration) error {
+	var errs []error
+	for _, line := range log {
+		if strings.HasPrefix(line, engineLogPrefix) {
+			errs = append(errs, errors.New(line))
+		}
+	}
+	for _, u := range refused {
+		errs = append(errs, fmt.Errorf("asset not loaded: %s", u))
+	}
+	if took >= scriptBudget {
+		errs = append(errs, fmt.Errorf("render took %v, so scripts may have been cut off at their %v budget",
+			took.Round(time.Millisecond), scriptBudget))
+	}
+	return errors.Join(errs...)
+}
+
+// render draws the package document at exactly Width x Height. It fails on the
+// errors that failures reports. The result carries the image and diagnostics
+// with such an error, and when the output height is wrong.
 func render(ctx context.Context, opts renderOptions) (renderResult, error) {
 	if opts.Width <= 0 || opts.Height <= 0 || opts.Timeout <= 0 {
 		return renderResult{}, errors.New("width, height and timeout must be positive")
@@ -179,6 +214,7 @@ func render(ctx context.Context, opts renderOptions) (renderResult, error) {
 	}
 	// Layout and paint do not observe ctx, so a stalled render is abandoned.
 	done := make(chan outcome, 1)
+	start := time.Now()
 	go func() {
 		img, _, err := e.RenderHTML(ctx, string(html), base, image.Rect(0, 0, opts.Width, opts.Height))
 		done <- outcome{img, err}
@@ -196,10 +232,14 @@ func render(ctx context.Context, opts renderOptions) (renderResult, error) {
 	if err := ctx.Err(); err != nil {
 		return renderResult{}, fmt.Errorf("render: %w", err)
 	}
+	took := time.Since(start)
 
 	pkg.mu.Lock()
 	defer pkg.mu.Unlock()
 	res := renderResult{Image: out.img, Refused: slices.Clone(pkg.refused), Log: slices.Clone(pkg.log)}
+	if err := failures(res.Log, res.Refused, took, e.JSTimeout); err != nil {
+		return res, fmt.Errorf("render: %w", err)
+	}
 	if size := out.img.Bounds().Size(); size.X != opts.Width || size.Y != opts.Height {
 		return res, fmt.Errorf("output is %dx%d, want %dx%d", size.X, size.Y, opts.Width, opts.Height)
 	}

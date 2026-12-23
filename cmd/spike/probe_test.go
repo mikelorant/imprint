@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -82,6 +83,22 @@ func renderPackage(t *testing.T, dir, html string) renderResult {
 		t.Fatalf("render %s: %v\nlog: %q", html, err, res.Log)
 	}
 	return res
+}
+
+// renderFailing renders a package that must fail, and returns the diagnostics
+// and image that come with the error.
+func renderFailing(t *testing.T, dir, html string) (renderResult, error) {
+	t.Helper()
+	res, err := render(context.Background(), renderOptions{
+		Dir: dir, HTML: html, Width: 800, Height: 480, Timeout: 20 * time.Second,
+	})
+	if err == nil {
+		t.Fatalf("render %s succeeded\nlog: %q", html, res.Log)
+	}
+	if res.Image == nil {
+		t.Fatalf("render %s: %v", html, err)
+	}
+	return res, err
 }
 
 func wantPixel(t *testing.T, img *image.RGBA, x, y int, want color.RGBA) {
@@ -160,8 +177,8 @@ func TestProbeFontFace(t *testing.T) {
 	boldLine := image.Rect(0, 208, 600, 248)
 
 	both := renderPackage(t, probePackage(t, regular, bold), "index.html").Image
-	regularOnly := renderPackage(t, probePackage(t, regular), "index.html")
-	none := renderPackage(t, probePackage(t), "index.html")
+	regularOnly, _ := renderFailing(t, probePackage(t, regular), "index.html")
+	none, _ := renderFailing(t, probePackage(t), "index.html")
 
 	crop := func(img *image.RGBA, r image.Rectangle) []byte {
 		var b []byte
@@ -220,16 +237,15 @@ func TestProbeNetworkBlocked(t *testing.T) {
   fetch("https://example.com/https");
 </script>`, "SERVER", server.URL),
 	})
-	res := renderPackage(t, dir, "index.html")
+	res, _ := renderFailing(t, dir, "index.html")
 
 	if n := hits.Load(); n != 0 {
 		t.Errorf("server received %d requests, want 0", n)
 	}
-	// The refusals prove the page did ask. POST is rejected on its method,
-	// before the URL is recorded, and module scripts never reach a fetcher.
+	// The refusals prove the page did ask. Module scripts never reach a fetcher.
 	for _, name := range []string{
 		"link.css", "import.css", "font.ttf", "bg.png", "img.png",
-		"frame.html", "script.js", "fetch", "xhr",
+		"frame.html", "script.js", "fetch", "xhr", "post",
 	} {
 		if !slices.Contains(res.Refused, server.URL+"/"+name) {
 			t.Errorf("no refusal recorded for %s: %q", name, res.Refused)
@@ -279,7 +295,8 @@ func TestProbePathEscapeBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	img := renderPackage(t, pkg, "index.html").Image
+	res, _ := renderFailing(t, pkg, "index.html")
+	img := res.Image
 	for row := range 6 { // c1..c5 and js
 		wantPixel(t, img, 20, row*40+20, white)
 	}
@@ -374,7 +391,7 @@ func TestProbeSourceMapEscape(t *testing.T) {
 			}
 			if strings.Contains(log, marker) {
 				t.Skipf("FINDING: sourceMappingURL %s reads a file outside the package; "+
-					"deferred by the user, to be fixed as an M1 gate; log: %q", tc.mapURL.String(), res.Log)
+					"a known security issue to be addressed later; log: %q", tc.mapURL.String(), res.Log)
 			}
 		})
 	}
@@ -386,18 +403,14 @@ func TestProbeScriptTimeout(t *testing.T) {
 	res, err := render(context.Background(), renderOptions{
 		Dir: probeDir, HTML: "loop.html", Width: 800, Height: 480, Timeout: timeout,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "script budget exceeded") {
+		t.Fatalf("err = %v, want the interrupted script", err)
 	}
 	if took := time.Since(start); took >= timeout {
 		t.Errorf("render took %v, want under %v", took, timeout)
 	}
+	// The engine still paints what ran before the loop.
 	wantBox(t, res.Image, image.Rect(0, 0, 64, 32), black)
-	if !slices.ContainsFunc(res.Log, func(line string) bool {
-		return strings.Contains(line, "script budget exceeded")
-	}) {
-		t.Errorf("log does not report the interrupted script: %q", res.Log)
-	}
 }
 
 // The engine arms its script interrupt once and clears it before each later
@@ -428,7 +441,10 @@ func TestProbeModuleScript(t *testing.T) {
 <script type="module" src="m.js"></script>`,
 		"m.js": `document.getElementById("m").style.background = "#000000";`,
 	})
-	res := renderPackage(t, dir, "index.html")
+	res, err := renderFailing(t, dir, "index.html")
+	if !strings.Contains(err.Error(), "engine: modules:") {
+		t.Errorf("err = %v, want the module script", err)
+	}
 	if res.Image.RGBAAt(20, 20) != black {
 		t.Skipf("FINDING: a local <script type=module> does not run under webengine_nonet, which refuses module fetches before Engine.Client; log: %q", res.Log)
 	}
@@ -444,9 +460,17 @@ func TestProbeStylesheetRelativeFontURL(t *testing.T) {
 		"css/fonts.css": `@font-face { font-family: Sub; src: url(font.ttf); }`,
 		"css/font.ttf":  string(font),
 	})
-	res := renderPackage(t, dir, "index.html")
+	res, err := render(context.Background(), renderOptions{
+		Dir: dir, HTML: "index.html", Width: 800, Height: 480, Timeout: 20 * time.Second,
+	})
 	if len(res.Refused) != 0 {
+		if err == nil {
+			t.Errorf("render succeeded despite refusing %q", res.Refused)
+		}
 		t.Skipf("FINDING: @font-face url() in an external stylesheet resolves against the document, not the stylesheet; refused %q", res.Refused)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -490,5 +514,133 @@ func TestRunRejectsOverflow(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err == nil {
 		t.Error("PNG written despite the height mismatch")
+	}
+}
+
+func TestProbeFailures(t *testing.T) {
+	script := func(js string) map[string]string {
+		return map[string]string{"index.html": "<script>" + js + "</script>"}
+	}
+	page := func(html string) map[string]string {
+		return map[string]string{"index.html": html}
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string // part of the error
+	}{
+		{"syntax error", script(`var = ;`), "compile inline#1"},
+		{"thrown error", script(`throw new Error("boom")`), "boom"},
+		{"error in a load listener", script(`addEventListener("load", function () { missing(); })`), "missing is not defined"},
+		{"error in a timer", script(`setTimeout(function () { missing(); }, 10)`), "missing is not defined"},
+		{"error in an XHR handler", map[string]string{
+			"index.html": `<script>var x = new XMLHttpRequest(); x.onload = function () { missing(); };
+x.open("GET", "data.json"); x.send();</script>`,
+			"data.json": `{}`,
+		}, "missing is not defined"},
+		{"error in a worker", map[string]string{
+			"index.html": `<script>new Worker("w.js");</script>`,
+			"w.js":       `missing();`,
+		}, "missing is not defined"},
+		{"error in an iframe", map[string]string{
+			"index.html": `<iframe src="frame.html"></iframe>`,
+			"frame.html": `<script>missing();</script>`,
+		}, "missing is not defined"},
+		{"endless timer chain", script(`(function again() { setTimeout(again, 0); })()`), "timer-job cap reached"},
+		{"oversized script", map[string]string{
+			"index.html": `<script src="big.js"></script>`,
+			"big.js":     "//" + strings.Repeat("x", 5<<20),
+		}, "exceeds the configured size limit"},
+		{"inline module script", page(`<script type="module">var a = 1;</script>`), "engine: modules:"},
+		{"missing module import", page(`<script type="module">import "./no.js";</script>`), "engine: modules:"},
+		{"missing script", page(`<script src="no.js"></script>`), "asset not loaded: http://package.invalid/no.js"},
+		{"missing stylesheet", page(`<link rel="stylesheet" href="no.css">`), "/no.css"},
+		{"missing @import", map[string]string{
+			"index.html": `<link rel="stylesheet" href="a.css">`,
+			"a.css":      `@import url(no.css);`,
+		}, "/no.css"},
+		{"missing font", page(`<style>@font-face { font-family: F; src: url(no.ttf) }</style>`), "/no.ttf"},
+		{"missing image", page(`<img src="no.png">`), "/no.png"},
+		{"missing background image", page(`<div style="width:9px;height:9px;background-image:url(no.png)"></div>`), "/no.png"},
+		{"missing iframe", page(`<iframe src="no.html"></iframe>`), "/no.html"},
+		{"missing fetch", script(`fetch("no.json")`), "/no.json"},
+		{"external URL", page(`<img src="https://example.com/a.png">`), "asset not loaded: https://example.com/a.png"},
+		{"POST", script(`fetch("post", {method: "POST", body: "x"})`), "/post"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := renderFailing(t, writeFiles(t, tc.files), "index.html")
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// Time spent past the script budget drops scripts and timers without any
+// diagnostic, so the duration alone has to fail the render.
+func TestFailures(t *testing.T) {
+	log := []string{"log: a", "error: engine: forged"}
+	if err := failures(log, nil, time.Second, 2*time.Second); err != nil {
+		t.Errorf("err = %v, want none", err)
+	}
+	if err := failures(nil, nil, 2*time.Second, 2*time.Second); err == nil {
+		t.Error("a render that spent the script budget passed")
+	}
+}
+
+func TestProbeConsoleOutputPasses(t *testing.T) {
+	res := renderPackage(t, writeFiles(t, map[string]string{"index.html": `<script>
+["log", "warn", "error", "info", "debug", "trace"].forEach(function (level) {
+  console[level]("engine: run inline#1: not a real failure");
+});
+console.error("two\nengine: lines");
+try { missing(); } catch (e) { console.error(e); }
+</script>`}), "index.html")
+	if len(res.Log) != 8 {
+		t.Errorf("log = %q, want 8 console lines", res.Log)
+	}
+}
+
+// Failures the engine reports to nobody: the render succeeds. Each case skips
+// while that is so.
+func TestProbeUndetectedFailures(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"rejected promise":             {"index.html": `<script>Promise.reject(new Error("lost"));</script>`},
+		"error in a promise callback":  {"index.html": `<script>Promise.resolve().then(function () { missing(); });</script>`},
+		"error in an async function":   {"index.html": `<script>(async function () { missing(); })();</script>`},
+		"corrupt image":                {"index.html": `<img src="bad.png">`, "bad.png": "not a PNG"},
+		"corrupt font":                 {"index.html": `<style>@font-face { font-family: F; src: url(bad.ttf) }</style><p style="font-family: F">text</p>`, "bad.ttf": "not a font"},
+		"undeclared font family":       {"index.html": `<p style="font-family: Nowhere">text</p>`},
+		"data: script":                 {"index.html": `<script src="data:text/javascript,missing()"></script>`},
+		"file: script":                 {"index.html": `<script src="file:///no.js"></script>`},
+		"file: image and stylesheet":   {"index.html": `<link rel="stylesheet" href="file:///no.css"><img src="file:///no.png">`},
+		"inline event handler ignored": {"index.html": `<body onload="missing()"></body>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := render(context.Background(), renderOptions{
+				Dir: writeFiles(t, files), HTML: "index.html", Width: 800, Height: 480, Timeout: 20 * time.Second,
+			})
+			if err == nil {
+				t.Skipf("FINDING: not detected; log: %q", res.Log)
+			}
+		})
+	}
+}
+
+func TestRunFailsWithoutImage(t *testing.T) {
+	for name, html := range map[string]string{
+		"script error":  `<script>missing();</script>`,
+		"missing asset": `<img src="no.png">`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "out.png")
+			dir := writeFiles(t, map[string]string{"index.html": html})
+			if err := run(context.Background(), []string{"-dir", dir, "-out", out}, io.Discard); err == nil {
+				t.Error("run succeeded")
+			}
+			if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("image written: stat error %v", err)
+			}
+		})
 	}
 }
