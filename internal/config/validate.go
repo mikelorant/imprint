@@ -52,9 +52,11 @@ func (s SourceConfig) validate() error {
 			return errors.New("path: required for type file")
 		}
 		// A path with a variable is only known once expanded; the file source
-		// confines it then.
-		if !strings.Contains(s.Path, "${") {
-			if err := validatePackagePath(s.Path); err != nil {
+		// confines it then. One that expands without any, such as "$${x}", is
+		// checked now.
+		noVariables := func(string) (string, bool) { return "", false }
+		if literal, err := ExpandEnv(s.Path, noVariables); err == nil {
+			if err := validatePackagePath(literal); err != nil {
 				return fmt.Errorf("path: %w", err)
 			}
 		}
@@ -183,9 +185,15 @@ func (d DestinationConfig) validate() error {
 	return nil
 }
 
-// validatePackagePath accepts a slash-separated path that stays inside the
-// package. Symlinks are confined by os.Root when the file is opened.
+// validatePackagePath accepts a slash-separated path to a file that stays inside
+// the package. Symlinks are confined by os.Root when the file is opened.
 func validatePackagePath(path string) error {
+	switch path {
+	case "":
+		return errors.New("required")
+	case ".":
+		return errors.New(`"." is the package directory, not a file`)
+	}
 	if !fs.ValidPath(path) || strings.Contains(path, `\`) {
 		return fmt.Errorf("%q is not a relative path inside the package", path)
 	}

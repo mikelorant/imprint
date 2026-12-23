@@ -346,7 +346,16 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 
 		{"bad render type", "type: html", "type: svg", "render.type"},
 		{"bad backend", "backend: webengine", "backend: chrome", "render.backend"},
-		{"no template", "  template: index.html\n", "", "render.template"},
+		{"no template", "  template: index.html\n", "", "render.template: required"},
+		{"template is package", "template: index.html", "template: .", "render.template"},
+		{"source path is package", source, "  type: file\n  path: .\n", "source.path"},
+		{"jq file is package", "render:\n", transform("  type: jq\n  file: .\n"), "transform.file"},
+		{"escaped dollar path escapes", source, "  type: file\n  path: ../$${x}\n", "source.path"},
+		{"null arg", source, "  type: exec\n  command: x\n  args: [~, a]\n", "source.args[0]: must not be null"},
+		{"empty arg entry", source, "  type: exec\n  command: x\n  args:\n    - a\n    -\n", "source.args[1]: must not be null"},
+		{"aliased null arg", source, "  type: exec\n  command: &n ~\n  args: [*n]\n", "source.args[0]: must not be null"},
+		{"aliased args with null", "name: weight\nsource:\n" + source, "name: weight\nsource:\n  <<: {args: [null]}\n  type: exec\n  command: x\n", "source.args[0]: must not be null"},
+		{"null palette entry", palette, `[~, "#ffffff", "#aaaaaa", "#555555", "#000000"]`, "encode.palette[0]: must not be null"},
 		{"template escapes", "template: index.html", "template: a/../../x.html", "render.template"},
 		{"template absolute", "template: index.html", "template: /x.html", "render.template"},
 		{"zero width", "width: 800", "width: 0", "render.width"},
@@ -389,6 +398,9 @@ func TestLoadAcceptsValidVariants(t *testing.T) {
 		"null max_bytes":         {"type: stdin", "type: stdin\n  max_bytes:"},
 		"aliased integer":        {"width: 800\n  height: 480", "width: &n 800\n  height: *n"},
 		"hex integer":            {"width: 800", "width: 0x320"},
+		"null args":              {"type: stdin", "type: exec\n  command: x\n  args:"},
+		"quoted null arg":        {"type: stdin", "type: exec\n  command: x\n  args: [\"null\", \"\"]"},
+		"escaped dollar path":    {"type: stdin", "type: file\n  path: data/$${x}"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writePackage(t, replaced(t, minimalYAML, edit[0], edit[1]))); err != nil {

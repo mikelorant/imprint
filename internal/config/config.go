@@ -182,18 +182,19 @@ func decode(data []byte) (Config, error) {
 	case !errors.Is(err, io.EOF):
 		return Config{}, err
 	}
-	if err := checkIntegers(data); err != nil {
+	if err := checkNodes(data); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
 }
 
-// checkIntegers rejects integer settings written any other way. It reads them
-// again as nodes because yaml.v3 silently truncates a fraction into an int.
-func checkIntegers(data []byte) error {
+// checkNodes rejects what yaml.v3 would silently change: a fraction truncated
+// into an int and a null dropped from a list. Only the nodes still show them.
+func checkNodes(data []byte) error {
 	var nodes struct {
 		Version yaml.Node `yaml:"version"`
 		Source  struct {
+			Args     yaml.Node `yaml:"args"`
 			MaxBytes yaml.Node `yaml:"max_bytes"`
 		} `yaml:"source"`
 		Render struct {
@@ -202,6 +203,7 @@ func checkIntegers(data []byte) error {
 		} `yaml:"render"`
 		Encode struct {
 			BitDepth yaml.Node `yaml:"bit_depth"`
+			Palette  yaml.Node `yaml:"palette"`
 		} `yaml:"encode"`
 	}
 	if err := yaml.Unmarshal(data, &nodes); err != nil {
@@ -219,15 +221,30 @@ func checkIntegers(data []byte) error {
 	} {
 		value := resolveAlias(&field.node)
 		// An omitted or null setting is left to the defaults and validate.
-		if value.IsZero() || value.ShortTag() == "!!null" {
+		if value.IsZero() || isNull(value) {
 			continue
 		}
 		if value.ShortTag() != "!!int" {
 			return fmt.Errorf("line %d: %s: must be a whole number, got %q", field.node.Line, field.name, value.Value)
 		}
 	}
+	for _, list := range []struct {
+		name string
+		node yaml.Node
+	}{
+		{"source.args", nodes.Source.Args},
+		{"encode.palette", nodes.Encode.Palette},
+	} {
+		for i, entry := range resolveAlias(&list.node).Content {
+			if isNull(resolveAlias(entry)) {
+				return fmt.Errorf("line %d: %s[%d]: must not be null", entry.Line, list.name, i)
+			}
+		}
+	}
 	return nil
 }
+
+func isNull(node *yaml.Node) bool { return node.ShortTag() == "!!null" }
 
 // resolveAlias returns the node that node stands for.
 func resolveAlias(node *yaml.Node) *yaml.Node {
