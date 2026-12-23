@@ -75,6 +75,8 @@ func buildSource(opts Options, cfg config.SourceConfig, lookup func(string) (str
 			args[i] = expanded
 		}
 		return source.Exec{Root: opts.PackageDir, Command: command, Args: args, MaxBytes: maxBytes}, nil
+	case "http":
+		return buildHTTPSource(cfg, lookup)
 	default:
 		return nil, stageErr(StageAcquire, fmt.Errorf("unsupported source type %q", cfg.Type))
 	}
