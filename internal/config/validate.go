@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"image/color"
 	"io/fs"
+	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,6 +16,9 @@ import (
 
 // version is the only pipeline.yaml schema version.
 const version = 1
+
+// safeAuthName matches a single file name component without leading dots or dashes.
+var safeAuthName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // validate checks a Config that has had its defaults applied. It reads no
 // files and expands no variables.
@@ -46,10 +51,14 @@ func (c Config) validate() error {
 
 func (s SourceConfig) validate() error {
 	hasPath, hasCommand, hasArgs := s.Path != "", s.Command != "", s.Args != nil
+	hasHTTP := s.URL != "" || s.Method != "" || s.Headers != nil || s.Query != nil || s.Form != nil || s.JSON != nil || s.Auth != nil
 	switch s.Type {
 	case "file":
 		if hasCommand || hasArgs {
 			return errors.New("type: file takes no command or args")
+		}
+		if hasHTTP {
+			return errors.New("type: file takes no http fields")
 		}
 		if !hasPath {
 			return errors.New("path: required for type file")
@@ -67,21 +76,106 @@ func (s SourceConfig) validate() error {
 		if hasPath || hasCommand || hasArgs {
 			return errors.New("type: stdin takes no path, command or args")
 		}
+		if hasHTTP {
+			return errors.New("type: stdin takes no http fields")
+		}
 	case "exec":
 		if hasPath {
 			return errors.New("type: exec takes no path")
 		}
+		if hasHTTP {
+			return errors.New("type: exec takes no http fields")
+		}
 		if !hasCommand {
 			return errors.New("command: required for type exec")
 		}
+	case "http":
+		if hasPath || hasCommand || hasArgs {
+			return errors.New("type: http takes no path, command or args")
+		}
+		if s.URL == "" {
+			return errors.New("url: required for type http")
+		}
+		// As for a destination URL, a URL with a variable is checked by ExpandURL.
+		noVariables := func(string) (string, bool) { return "", false }
+		if literal, err := ExpandEnv(s.URL, noVariables); err == nil {
+			if err := validateSourceURL(literal); err != nil {
+				return fmt.Errorf("url: %w", err)
+			}
+		}
+		if s.Method != "GET" && s.Method != "POST" {
+			return errors.New("method: must be GET or POST")
+		}
+		if s.Form != nil && s.JSON != nil {
+			return errors.New("form and json are mutually exclusive")
+		}
+		for key := range s.Headers {
+			if key == "" {
+				return errors.New("headers: name must not be empty")
+			}
+			if s.Auth != nil && strings.EqualFold(key, "Authorization") {
+				return errors.New("headers: Authorization must not be set with auth")
+			}
+		}
+		if s.Auth != nil {
+			if err := s.Auth.validate(); err != nil {
+				return fmt.Errorf("auth.%w", err)
+			}
+		}
 	default:
-		return fmt.Errorf("type: must be file, stdin or exec, got %q", s.Type)
+		// The value is not quoted: it may be a URL under the wrong key.
+		return errors.New("type: must be file, stdin, exec or http")
 	}
 	if err := validateTimeout(s.Timeout); err != nil {
 		return err
 	}
 	if s.MaxBytes != nil && *s.MaxBytes <= 0 {
 		return fmt.Errorf("max_bytes: must be positive, got %d", *s.MaxBytes)
+	}
+	return nil
+}
+
+// ExpandURL returns URL with its ${VAR} references expanded by ExpandEnv, which
+// must give an https URL, or an http URL to a loopback host. Its errors do not
+// repeat the URL.
+func (s SourceConfig) ExpandURL(lookup func(string) (string, bool)) (string, error) {
+	expanded, err := ExpandEnv(s.URL, lookup)
+	if err != nil {
+		return "", err
+	}
+	if err := validateSourceURL(expanded); err != nil {
+		return "", err
+	}
+	return expanded, nil
+}
+
+func (a AuthConfig) validate() error {
+	if a.Type != "oauth2" {
+		return errors.New("type: must be oauth2")
+	}
+	if !safeAuthName.MatchString(a.Name) {
+		return errors.New("name: must be a safe file name")
+	}
+	if a.ClientID == "" {
+		return errors.New("client_id: required")
+	}
+	if a.AuthorizeURL == "" {
+		return errors.New("authorize_url: required")
+	}
+	if err := validateSourceURL(a.AuthorizeURL); err != nil {
+		return fmt.Errorf("authorize_url: %w", err)
+	}
+	if a.TokenURL == "" {
+		return errors.New("token_url: required")
+	}
+	if err := validateSourceURL(a.TokenURL); err != nil {
+		return fmt.Errorf("token_url: %w", err)
+	}
+	if err := validateRedirectURL(a.RedirectURL); err != nil {
+		return fmt.Errorf("redirect_url: %w", err)
+	}
+	if a.ClientAuth != "basic" && a.ClientAuth != "body" {
+		return errors.New("client_auth: must be basic or body")
 	}
 	return nil
 }
@@ -225,21 +319,64 @@ func (d DestinationConfig) ExpandURL(lookup func(string) (string, bool)) (string
 // quotes it nor wraps url.Parse's error, which does.
 func validateURL(raw string) error {
 	invalid := errors.New("must be an http or https URL with a host, a valid port and no whitespace")
+	if _, err := parseValidatedURL(raw); err != nil {
+		return invalid
+	}
+	return nil
+}
+
+// validateSourceURL accepts an https URL, or an http URL to a loopback host.
+// Like validateURL, its error never repeats the URL.
+func validateSourceURL(raw string) error {
+	invalid := errors.New("must be an https URL, or an http URL to a loopback host, with a valid port and no whitespace")
+	parsed, err := parseValidatedURL(raw)
+	if err != nil {
+		return invalid
+	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return invalid
+	}
+	return nil
+}
+
+// validateRedirectURL accepts only an http URL to a loopback host. Like
+// validateURL, its error never repeats the URL.
+func validateRedirectURL(raw string) error {
+	invalid := errors.New("must be an http URL to a loopback host, with a valid port and no whitespace")
+	parsed, err := parseValidatedURL(raw)
+	if err != nil {
+		return invalid
+	}
+	if parsed.Scheme != "http" || !isLoopbackHost(parsed.Hostname()) {
+		return invalid
+	}
+	return nil
+}
+
+func parseValidatedURL(raw string) (*url.URL, error) {
 	// url.Parse allows spaces after the host, which would become part of a secret
 	// path or query.
 	if strings.ContainsFunc(raw, unicode.IsSpace) {
-		return invalid
+		return nil, errors.New("invalid URL")
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-		return invalid
+		return nil, errors.New("invalid URL")
 	}
 	if port := parsed.Port(); port != "" {
 		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
-			return invalid
+			return nil, errors.New("invalid URL")
 		}
 	}
-	return nil
+	return parsed, nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // validatePackagePath accepts a slash-separated path to a file that stays inside

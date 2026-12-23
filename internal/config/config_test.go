@@ -144,7 +144,7 @@ func TestLoadRejectsBadYAML(t *testing.T) {
 		{"empty", "", "file is empty"},
 		{"syntax", "version: [", "yaml:"},
 		{"unknown field", minimalYAML + "timezone: UTC\n", "field timezone not found"},
-		{"unknown nested field", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  url: x"), "field url not found"},
+		{"unknown nested field", replaced(t, minimalYAML, "  type: stdin", "  type: stdin\n  bogus: x"), "field bogus not found"},
 		{"duplicate key", minimalYAML + "name: again\n", "already defined"},
 		{"trailing document", minimalYAML + "---\nversion: 1\n", "more than one YAML document"},
 		{"trailing empty document", minimalYAML + "---\n", "more than one YAML document"},
@@ -320,7 +320,8 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"empty name", "name: weight", `name: ""`, "name: required"},
 
 		{"no source type", source, "  timeout: 1s\n", "source.type"},
-		{"http source", source, "  type: http\n", "source.type"},
+		{"unknown source type", source, "  type: ftp\n", "source.type: must be file, stdin, exec or http"},
+		{"http source without url", source, "  type: http\n", "source.url: required for type http"},
 		{"file without path", source, "  type: file\n", "source.path: required"},
 		{"file with command", source, "  type: file\n  path: a\n  command: x\n", "no command or args"},
 		{"file with args", source, "  type: file\n  path: a\n  args: []\n", "no command or args"},

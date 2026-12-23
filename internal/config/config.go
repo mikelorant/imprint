@@ -40,6 +40,8 @@ const (
 	defaultBitDepth      = 2
 	defaultDithering     = "none"
 	defaultOverflow      = "error"
+	defaultRedirectURL   = "http://127.0.0.1:9876/callback"
+	defaultClientAuth    = "body"
 )
 
 // Duration is a time.Duration written in YAML as a string such as "15s".
@@ -72,15 +74,40 @@ type Config struct {
 	Destination *DestinationConfig `yaml:"destination,omitempty"`
 }
 
-// SourceConfig says where input comes from. Path, Command and Args keep their
-// ${VAR} references; see ExpandEnv.
+// SourceConfig says where input comes from. Path, Command, Args and the HTTP
+// source's URL, Headers, Query, Form and Auth credentials keep their ${VAR}
+// references; see ExpandEnv and ExpandURL.
 type SourceConfig struct {
-	Type     string    `yaml:"type"`
-	Path     string    `yaml:"path,omitempty"`
-	Command  string    `yaml:"command,omitempty"`
-	Args     []string  `yaml:"args,omitempty"`
-	Timeout  *Duration `yaml:"timeout,omitempty"`
-	MaxBytes *int64    `yaml:"max_bytes,omitempty"` // nil means the source's own limit
+	Type     string            `yaml:"type"`
+	Path     string            `yaml:"path,omitempty"`
+	Command  string            `yaml:"command,omitempty"`
+	Args     []string          `yaml:"args,omitempty"`
+	URL      string            `yaml:"url,omitempty"` // secret: keep out of errors and logs
+	Method   string            `yaml:"method,omitempty"`
+	Headers  map[string]string `yaml:"headers,omitempty"`
+	Query    map[string]string `yaml:"query,omitempty"`
+	Form     map[string]string `yaml:"form,omitempty"`
+	JSON     any               `yaml:"json,omitempty"`
+	Auth     *AuthConfig       `yaml:"auth,omitempty"`
+	Timeout  *Duration         `yaml:"timeout,omitempty"`
+	MaxBytes *int64            `yaml:"max_bytes,omitempty"` // nil means the source's own limit
+}
+
+// AuthConfig configures authentication for an HTTP source. ClientID and
+// ClientSecret keep their ${VAR} references; see ExpandEnv.
+type AuthConfig struct {
+	Type            string            `yaml:"type"`
+	Name            string            `yaml:"name"`
+	ClientID        string            `yaml:"client_id"`               // secret: keep out of errors and logs
+	ClientSecret    string            `yaml:"client_secret,omitempty"` // secret: keep out of errors and logs
+	AuthorizeURL    string            `yaml:"authorize_url"`           // secret: keep out of errors and logs
+	TokenURL        string            `yaml:"token_url"`               // secret: keep out of errors and logs
+	RedirectURL     string            `yaml:"redirect_url,omitempty"`
+	Scope           string            `yaml:"scope,omitempty"`
+	TokenParams     map[string]string `yaml:"token_params,omitempty"`
+	TokenRoot       string            `yaml:"token_root,omitempty"`
+	AuthorizeParams map[string]string `yaml:"authorize_params,omitempty"`
+	ClientAuth      string            `yaml:"client_auth,omitempty"`
 }
 
 // TransformConfig says how input is normalised.
@@ -211,13 +238,21 @@ func decode(data []byte) (Config, error) {
 }
 
 // checkNodes rejects what yaml.v3 would silently change: a fraction truncated
-// into an int and a null dropped from a list. Only the nodes still show them.
+// into an int and a null dropped from a list or turned into "" in a string map.
+// Only the nodes still show them.
 func checkNodes(data []byte) error {
 	var nodes struct {
 		Version yaml.Node `yaml:"version"`
 		Source  struct {
 			Args     yaml.Node `yaml:"args"`
+			Headers  yaml.Node `yaml:"headers"`
+			Query    yaml.Node `yaml:"query"`
+			Form     yaml.Node `yaml:"form"`
 			MaxBytes yaml.Node `yaml:"max_bytes"`
+			Auth     struct {
+				TokenParams     yaml.Node `yaml:"token_params"`
+				AuthorizeParams yaml.Node `yaml:"authorize_params"`
+			} `yaml:"auth"`
 		} `yaml:"source"`
 		Render struct {
 			Width  yaml.Node `yaml:"width"`
@@ -263,6 +298,23 @@ func checkNodes(data []byte) error {
 			}
 		}
 	}
+	for _, m := range []struct {
+		name string
+		node yaml.Node
+	}{
+		{"source.headers", nodes.Source.Headers},
+		{"source.query", nodes.Source.Query},
+		{"source.form", nodes.Source.Form},
+		{"source.auth.token_params", nodes.Source.Auth.TokenParams},
+		{"source.auth.authorize_params", nodes.Source.Auth.AuthorizeParams},
+	} {
+		content := resolveAlias(&m.node).Content
+		for i := 0; i+1 < len(content); i += 2 {
+			if isNull(resolveAlias(content[i+1])) {
+				return fmt.Errorf("line %d: %s: value must not be null", content[i+1].Line, m.name)
+			}
+		}
+	}
 	return nil
 }
 
@@ -277,6 +329,23 @@ func resolveAlias(node *yaml.Node) *yaml.Node {
 }
 
 func (c *Config) applyDefaults() {
+	if c.Source.Type == "http" {
+		if c.Source.Method == "" {
+			if c.Source.Form != nil || c.Source.JSON != nil {
+				c.Source.Method = "POST"
+			} else {
+				c.Source.Method = "GET"
+			}
+		}
+		if c.Source.Auth != nil {
+			if c.Source.Auth.RedirectURL == "" {
+				c.Source.Auth.RedirectURL = defaultRedirectURL
+			}
+			if c.Source.Auth.ClientAuth == "" {
+				c.Source.Auth.ClientAuth = defaultClientAuth
+			}
+		}
+	}
 	if c.Transform.Type == "" {
 		c.Transform.Type = defaultTransformType
 	}
