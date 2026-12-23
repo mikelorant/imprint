@@ -1,0 +1,17 @@
+/* Kept at the package root: the engine resolves url() against the document. */
+@font-face { font-family: ChartRoboto; font-weight: 400; src: url(assets/Roboto-Regular.ttf); }
+@font-face { font-family: ChartRoboto; font-weight: 700; src: url(assets/Roboto-Bold.ttf); }
+
+html, body { margin: 0; padding: 0; width: 800px; height: 480px; overflow: hidden; background: #ffffff; }
+#chart { position: relative; width: 800px; height: 480px; overflow: hidden; }
+#chart div { position: absolute; }
+
+/* A 4x4 tile is light grey where (x + y) mod 4 = 0; the engine has no SVG patterns. */
+.stipple { background-image: url(assets/stipple.png); background-repeat: repeat; image-rendering: pixelated; }
+.boundary { background: #555555; }
+.ink { background: #000000; }
+
+.text { font-family: ChartRoboto, sans-serif; color: #000000; white-space: pre; }
+.body { font-size: 16px; line-height: 20px; }
+.title { font-size: 24px; font-weight: 700; line-height: 30px; }
+.small { font-size: 10px; line-height: 12px; }

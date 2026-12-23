@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"time"
+	_ "time/tzdata" // -timezone must work on hosts without a zone database
 
 	"github.com/go-webengine/engine"
 )
@@ -29,12 +30,23 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	out := flags.String("out", "", "output PNG path (required)")
 	flags.IntVar(&opts.Width, "width", 800, "output width in pixels")
 	flags.IntVar(&opts.Height, "height", 480, "output height in pixels")
+	dataPath := flags.String("data", "", "JSON file; renders -html as a Go template with .Data and .Context")
+	generatedAt := flags.String("generated-at", "", "RFC 3339 generation time for -data (default now)")
+	timezone := flags.String("timezone", "UTC", "IANA timezone for -data dates")
 	flags.DurationVar(&opts.Timeout, "timeout", 15*time.Second, "render deadline; scripts get half")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if opts.Dir == "" || *out == "" {
 		return fmt.Errorf("-dir and -out are required")
+	}
+
+	if *dataPath != "" {
+		view, err := loadView(*dataPath, *generatedAt, *timezone, opts.Width, opts.Height)
+		if err != nil {
+			return err
+		}
+		opts.View = view
 	}
 
 	res, err := render(ctx, opts)

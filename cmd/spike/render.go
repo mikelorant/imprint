@@ -35,6 +35,7 @@ type renderOptions struct {
 	Width   int
 	Height  int
 	Timeout time.Duration // whole render; scripts get half of it
+	View    *documentView // nil renders HTML verbatim
 }
 
 type renderResult struct {
@@ -149,6 +150,12 @@ func render(ctx context.Context, opts renderOptions) (renderResult, error) {
 	html, err := root.ReadFile(opts.HTML)
 	if err != nil {
 		return renderResult{}, fmt.Errorf("read document: %w", err)
+	}
+
+	if opts.View != nil {
+		if html, err = compose(opts.HTML, html, opts.View); err != nil {
+			return renderResult{}, err
+		}
 	}
 
 	pkg := &packageFetcher{root: root}
