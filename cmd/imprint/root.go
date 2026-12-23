@@ -44,6 +44,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.PersistentFlags().BoolVarP(&env.verbose, "verbose", "v", false, "enable debug logging on stderr")
+	root.AddCommand(newValidateCmd(env))
 
 	return root
 }
