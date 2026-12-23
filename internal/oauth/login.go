@@ -35,7 +35,7 @@ type LoginOptions struct {
 	NoBrowser bool                                // print authorize URL instead of opening a browser
 	Manual    bool                                // skip local callback listener; read code or URL from Input
 	Timeout   time.Duration                       // <= 0 means DefaultLoginTimeout
-	Input     io.Reader                           // stdin for paste fallback (nil disables stdin wait)
+	Input     io.Reader                           // stdin for paste fallback (nil disables stdin wait); if loopback or timeout wins, the reader goroutine stays blocked until EOF/newline
 	Output    io.Writer                           // stderr for prompts and status (nil means io.Discard)
 	OpenURL   func(context.Context, string) error // nil uses platform opener (open / xdg-open)
 }
@@ -63,6 +63,12 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 	out := opts.Output
 	if out == nil {
 		out = io.Discard
+	}
+	var outMu sync.Mutex
+	outPrintf := func(format string, args ...any) {
+		outMu.Lock()
+		defer outMu.Unlock()
+		_, _ = fmt.Fprintf(out, format, args...)
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -149,10 +155,10 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 		}()
 	}
 
-	_, _ = fmt.Fprintf(out, "Authorizing OAuth 2.0 login:\n")
-	_, _ = fmt.Fprintf(out, "  API origin: %s\n", origin)
-	_, _ = fmt.Fprintf(out, "  Token URL:  %s\n", cfg.tokenURL)
-	_, _ = fmt.Fprintf(out, "  Authorize:  %s\n", authorizeURL)
+	outPrintf("Authorizing OAuth 2.0 login:\n")
+	outPrintf("  API origin: %s\n", origin)
+	outPrintf("  Token URL:  %s\n", cfg.tokenURL)
+	outPrintf("  Authorize:  %s\n", authorizeURL)
 
 	if !opts.NoBrowser && !opts.Manual {
 		opener := opts.OpenURL
@@ -160,27 +166,38 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 			opener = defaultOpenURL
 		}
 		if err := opener(loginCtx, authorizeURL); err != nil {
-			_, _ = fmt.Fprintf(out, "Could not open browser automatically; open the authorize URL above manually.\n")
+			outPrintf("Could not open browser automatically; open the authorize URL above manually.\n")
 		}
 	}
 
 	if opts.Input != nil {
 		if useLoopback {
-			_, _ = fmt.Fprintf(out, "Waiting for callback on %s (or paste the callback URL / code below):\n", cfg.redirectURL)
+			outPrintf("Waiting for callback on %s (or paste the callback URL / code below):\n", cfg.redirectURL)
 		} else {
-			_, _ = fmt.Fprintf(out, "Paste the callback URL or authorization code:\n")
+			outPrintf("Paste the callback URL or authorization code:\n")
 		}
+		pasteReader := bufio.NewReader(opts.Input)
 		go func() {
-			code, err := readPastedCode(opts.Input, state, secrets)
-			if err != nil {
-				// Ignore clean EOF when a loopback listener is still waiting.
-				if errors.Is(err, io.EOF) && useLoopback {
+			for {
+				code, err := readPastedCode(pasteReader, state, secrets)
+				if err != nil {
+					if errors.Is(err, io.EOF) {
+						if useLoopback {
+							return
+						}
+						deliver("", err)
+						return
+					}
+					if useLoopback {
+						outPrintf("Ignoring pasted input: %v\n", err)
+						continue
+					}
+					deliver("", err)
 					return
 				}
-				deliver("", err)
+				deliver(code, nil)
 				return
 			}
-			deliver(code, nil)
 		}()
 	}
 
@@ -221,7 +238,10 @@ func (o *OAuth2) Login(ctx context.Context, opts LoginOptions) error {
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if err := store.Save(loginCtx, rec); err != nil {
+	// Persist the exchanged refresh token even if loginCtx was cancelled or timed out.
+	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(loginCtx), 5*time.Second)
+	defer saveCancel()
+	if err := store.Save(saveCtx, rec); err != nil {
 		return fmt.Errorf("oauth: save token record: %w", err)
 	}
 	return nil
@@ -333,20 +353,55 @@ func callbackHandler(callbackPath, expectedState string, secrets *secretCollecto
 	})
 }
 
-func readPastedCode(r io.Reader, expectedState string, secrets *secretCollector) (string, error) {
-	reader := bufio.NewReader(io.LimitReader(r, maxPasteLine))
-	line, err := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
-	if line == "" {
-		if err != nil {
+var errPasteTooLong = errors.New("paste line exceeds limit")
+
+func readPastedCode(reader *bufio.Reader, expectedState string, secrets *secretCollector) (string, error) {
+	line, err := readBoundedLine(reader, maxPasteLine)
+	if err != nil {
+		if errors.Is(err, errPasteTooLong) {
+			return "", errors.New("oauth: pasted authorization input exceeds size limit")
+		}
+		if line == "" {
 			if errors.Is(err, io.EOF) {
 				return "", io.EOF
 			}
 			return "", errors.New("oauth: could not read pasted code")
 		}
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		if errors.Is(err, io.EOF) {
+			return "", io.EOF
+		}
 		return "", errors.New("oauth: pasted authorization code is empty")
 	}
 	return parsePastedInput(line, expectedState, secrets)
+}
+
+func readBoundedLine(r *bufio.Reader, limit int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > limit {
+			if err == bufio.ErrBufferFull {
+				// Discard remainder of the oversized line so a retry reads cleanly.
+				for err == bufio.ErrBufferFull {
+					_, err = r.ReadSlice('\n')
+				}
+				return "", errPasteTooLong
+			}
+			// Allow up to limit bytes before trailing CR/LF.
+			combined := append(buf, frag...)
+			if len(strings.TrimRight(string(combined), "\r\n")) > limit {
+				return "", errPasteTooLong
+			}
+			return string(combined), err
+		}
+		buf = append(buf, frag...)
+		if err != bufio.ErrBufferFull {
+			return string(buf), err
+		}
+	}
 }
 
 func parsePastedInput(raw, expectedState string, secrets *secretCollector) (string, error) {
@@ -380,15 +435,19 @@ func parsePastedInput(raw, expectedState string, secrets *secretCollector) (stri
 	return raw, nil
 }
 
-func defaultOpenURL(ctx context.Context, rawURL string) error {
+func defaultOpenURL(_ context.Context, rawURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "open", rawURL)
+		cmd = exec.Command("open", rawURL)
 	case "linux":
-		cmd = exec.CommandContext(ctx, "xdg-open", rawURL)
+		cmd = exec.Command("xdg-open", rawURL)
 	default:
 		return errors.New("unsupported platform for opening a browser")
 	}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

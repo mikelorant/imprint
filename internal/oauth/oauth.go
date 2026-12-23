@@ -127,7 +127,7 @@ func (o *OAuth2) Token(ctx context.Context, targetURL string) (string, error) {
 		}
 
 		secrets := o.baseSecrets(cfg)
-		secrets.add(1, current.RefreshToken)
+		secrets.addEncoded(1, current.RefreshToken)
 
 		params := url.Values{}
 		params.Set("grant_type", "refresh_token")
@@ -411,7 +411,11 @@ func (o *OAuth2) exchangeToken(ctx context.Context, cfg validatedConfig, params 
 	if cfg.clientAuth == ClientAuthBasic {
 		// RFC 6749 §2.3.1 requires form-urlencoded escaping before Basic encoding.
 		req.SetBasicAuth(url.QueryEscape(cfg.ClientID), url.QueryEscape(cfg.ClientSecret))
-		secrets.add(1, req.Header.Get("Authorization"))
+		authHeader := req.Header.Get("Authorization")
+		secrets.add(1, authHeader)
+		if bare, ok := strings.CutPrefix(authHeader, "Basic "); ok && bare != "" {
+			secrets.add(1, bare)
+		}
 	}
 
 	resp, err := o.httpClient().Do(req)
@@ -466,9 +470,9 @@ func parseTokenResponse(body []byte, cfg validatedConfig, secrets *secretCollect
 		if !matchesStatusValue(got, cfg.statusValue) {
 			detail := excerpt(extractErrorText(rootObj), secretList, false)
 			if detail != "" {
-				return tokenResult{}, fmt.Errorf("oauth: token endpoint returned status %s: %s", formatStatusValue(got), detail)
+				return tokenResult{}, fmt.Errorf("oauth: token endpoint returned status %s: %s", formatStatusValue(got, secretList), detail)
 			}
-			return tokenResult{}, fmt.Errorf("oauth: token endpoint returned unexpected status %s", formatStatusValue(got))
+			return tokenResult{}, fmt.Errorf("oauth: token endpoint returned unexpected status %s", formatStatusValue(got, secretList))
 		}
 	}
 
@@ -531,7 +535,7 @@ func collectTokenSecrets(rootObj map[string]any, tokenRoot []string, secrets *se
 	for _, obj := range objs {
 		for _, k := range []string{"access_token", "refresh_token"} {
 			if s, ok := obj[k].(string); ok && s != "" {
-				secrets.add(1, s)
+				secrets.addEncoded(1, s)
 			}
 		}
 	}
@@ -574,12 +578,12 @@ func matchesStatusValue(got, want any) bool {
 	}
 }
 
-func formatStatusValue(v any) string {
+func formatStatusValue(v any, secrets []string) string {
 	switch x := v.(type) {
 	case json.Number:
 		return x.String()
 	case string:
-		return strconv.Quote(excerpt(x, nil, false))
+		return strconv.Quote(excerpt(x, secrets, false))
 	case bool:
 		return strconv.FormatBool(x)
 	case nil:

@@ -1,11 +1,14 @@
 package oauth
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -22,6 +25,7 @@ const (
 )
 
 type secretCollector struct {
+	mu     sync.Mutex
 	seen   map[string]struct{}
 	values []string
 }
@@ -34,6 +38,8 @@ func (s *secretCollector) add(minLength int, values ...string) {
 	if minLength < 1 {
 		minLength = 1
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, value := range values {
 		if len(value) < minLength {
 			continue
@@ -49,7 +55,35 @@ func (s *secretCollector) add(minLength int, values ...string) {
 func (s *secretCollector) addEncoded(minLength int, values ...string) {
 	for _, value := range values {
 		s.add(minLength, value, url.QueryEscape(value), url.PathEscape(value))
+		s.add(minLength, jsonEscapedForms(value)...)
 	}
+}
+
+// jsonEscapedForms returns JSON string-escaped encodings of value (with and
+// without HTML escaping, plus optional "\/" slash escaping) without quotes.
+func jsonEscapedForms(value string) []string {
+	var forms []string
+	if b, err := json.Marshal(value); err == nil && len(b) >= 2 {
+		escaped := string(b[1 : len(b)-1])
+		forms = append(forms, escaped)
+		if strings.Contains(escaped, "/") {
+			forms = append(forms, strings.ReplaceAll(escaped, "/", `\/`))
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err == nil {
+		b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+		if len(b) >= 2 {
+			escaped := string(b[1 : len(b)-1])
+			forms = append(forms, escaped)
+			if strings.Contains(escaped, "/") {
+				forms = append(forms, strings.ReplaceAll(escaped, "/", `\/`))
+			}
+		}
+	}
+	return forms
 }
 
 func (s *secretCollector) addURL(rawURL string) {
@@ -73,8 +107,11 @@ func (s *secretCollector) addURL(rawURL string) {
 }
 
 func (s *secretCollector) list() []string {
-	slices.SortFunc(s.values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	return s.values
+	s.mu.Lock()
+	out := slices.Clone(s.values)
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return out
 }
 
 // excerpt makes untrusted text safe for errors: one line of printable
