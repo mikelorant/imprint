@@ -30,9 +30,6 @@ archives:
     formats:
       - tar.gz
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files:
-      - LICENSE*
-      - README*
 
 checksum:
   name_template: "checksums.txt"
@@ -49,7 +46,7 @@ dockers_v2:
       - ghcr.io/mikelorant/imprint
     tags:
       - "{{ .Version }}"
-      - "v{{ .Major }}.{{ .Minor }}"
+      - "{{ .Major }}.{{ .Minor }}"
       - latest
     dockerfile: Dockerfile.goreleaser
     platforms:

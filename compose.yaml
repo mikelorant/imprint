@@ -11,6 +11,10 @@
 # --manual and paste the redirected URL):
 #   IMPRINT_PACKAGE=/path/to/pkg docker compose run --rm imprint \
 #     auth login /package --manual
+#
+# On Linux the container runs as uid 65532, so the host package directory
+# must be readable by that uid (or owned by it). /package is mounted read-only,
+# so file outputs need either `-o -` (stdout) or an extra writable mount.
 
 services:
   imprint:
