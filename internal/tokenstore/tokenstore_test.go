@@ -151,8 +151,24 @@ func TestEndpointNormalizationAndCheck(t *testing.T) {
 		t.Fatalf("ipv6Origin = %q, want %q", ipv6Origin, "https://[::1]")
 	}
 
+	trailingDotOrigin, err := NormalizeOrigin("HTTPS://API.Example.COM.:443/")
+	if err != nil {
+		t.Fatalf("NormalizeOrigin trailing dot: %v", err)
+	}
+	if trailingDotOrigin != testOrigin {
+		t.Fatalf("trailingDotOrigin = %q, want %q", trailingDotOrigin, testOrigin)
+	}
+
+	tokenURL, err := NormalizeTokenURL("HTTPS://AUTH.Example.COM.:443/oauth/token?x=1")
+	if err != nil {
+		t.Fatalf("NormalizeTokenURL: %v", err)
+	}
+	if tokenURL != "https://auth.example.com/oauth/token?x=1" {
+		t.Fatalf("tokenURL = %q, want %q", tokenURL, "https://auth.example.com/oauth/token?x=1")
+	}
+
 	rec := testRecord(testSecret)
-	if err := rec.CheckEndpoint("https://API.EXAMPLE.COM:443", "HTTPS://AUTH.EXAMPLE.COM:443/oauth/token"); err != nil {
+	if err := rec.CheckEndpoint("https://API.EXAMPLE.COM.:443", "HTTPS://AUTH.EXAMPLE.COM.:443/oauth/token"); err != nil {
 		t.Fatalf("CheckEndpoint matching normalized values: %v", err)
 	}
 
@@ -171,6 +187,7 @@ func TestEndpointNormalizationAndCheck(t *testing.T) {
 
 	badOrigins := []string{
 		"",
+		"https://.",
 		"ftp://api.example.com",
 		"https://api.example.com/v1",
 		"https://api.example.com?a=1",
@@ -180,6 +197,20 @@ func TestEndpointNormalizationAndCheck(t *testing.T) {
 	for _, raw := range badOrigins {
 		if _, err := NormalizeOrigin(raw); err == nil {
 			t.Errorf("NormalizeOrigin(%q) expected error, got nil", raw)
+		}
+	}
+
+	badTokenURLs := []string{
+		"",
+		"https:///oauth/token",
+		"https://./oauth/token",
+		"ftp://auth.example.com/oauth/token",
+		"https://user:pass@auth.example.com/oauth/token",
+		"https://auth.example.com/oauth/token#frag",
+	}
+	for _, raw := range badTokenURLs {
+		if _, err := NormalizeTokenURL(raw); err == nil {
+			t.Errorf("NormalizeTokenURL(%q) expected error, got nil", raw)
 		}
 	}
 }
@@ -305,7 +336,10 @@ func TestRefusesUnsafeFilesAndDirectories(t *testing.T) {
 	t.Run("state directory symlink", func(t *testing.T) {
 		root := t.TempDir()
 		realDir := filepath.Join(root, "real")
-		if err := os.MkdirAll(realDir, 0o700); err != nil {
+		if err := os.MkdirAll(realDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(realDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		link := filepath.Join(root, "link")
@@ -318,6 +352,16 @@ func TestRefusesUnsafeFilesAndDirectories(t *testing.T) {
 		}
 		if _, err := s.Load(ctx); !errors.Is(err, ErrUnsafeFile) {
 			t.Fatalf("Load symlink dir: err = %v, want ErrUnsafeFile", err)
+		}
+		if err := s.Save(ctx, testRecord(testSecret)); !errors.Is(err, ErrUnsafeFile) {
+			t.Fatalf("Save symlink dir: err = %v, want ErrUnsafeFile", err)
+		}
+		info, err := os.Lstat(realDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target dir mode = %04o, want 0755 (unchanged)", info.Mode().Perm())
 		}
 	})
 
@@ -508,6 +552,133 @@ func TestInterProcessLockAndCancellation(t *testing.T) {
 	}
 	if final.RefreshToken != strconv.Itoa(workers) {
 		t.Fatalf("final counter = %q, want %d (lost update)", final.RefreshToken, workers)
+	}
+}
+
+func TestUpdatePersistsRotatedTokenWhenContextCancelled(t *testing.T) {
+	s := newTempStore(t, "oauth")
+	if err := s.Save(context.Background(), testRecord("rt_old")); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	updated, err := s.Update(ctx, func(_ context.Context, cur Record) (Record, error) {
+		cancel()
+		cur.RefreshToken = "rt_rotated"
+		return cur, nil
+	})
+	if err != nil {
+		t.Fatalf("Update after callback cancelled ctx: %v", err)
+	}
+	if updated.RefreshToken != "rt_rotated" {
+		t.Fatalf("updated token = %q, want rt_rotated", updated.RefreshToken)
+	}
+
+	loaded, err := s.Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.RefreshToken != "rt_rotated" {
+		t.Fatalf("loaded token = %q, want rt_rotated", loaded.RefreshToken)
+	}
+}
+
+func TestAcquireLockRetriesAfterReplacement(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "imprint")
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, "oauth.lock")
+
+	fdA, err := syscall.Open(lockPath, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, fileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fdA) }()
+	if err := syscall.Flock(fdA, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan struct {
+		unlock func() error
+		err    error
+	}, 1)
+	go func() {
+		unlock, err := acquireLock(ctx, lockPath)
+		done <- struct {
+			unlock func() error
+			err    error
+		}{unlock: unlock, err: err}
+	}()
+
+	// Replace lockPath with a new locked inode before releasing inode A.
+	time.Sleep(25 * time.Millisecond)
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	fdB, err := syscall.Open(lockPath, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, fileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(fdB) }()
+	if err := syscall.Flock(fdB, syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	// Releasing inode A must not let acquireLock proceed while inode B is locked.
+	if err := syscall.Flock(fdA, syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-done:
+		if res.unlock != nil {
+			_ = res.unlock()
+		}
+		t.Fatalf("acquireLock returned while replacement lock inode was held (err=%v)", res.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Releasing inode B allows acquireLock to succeed on the current inode.
+	if err := syscall.Flock(fdB, syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("acquireLock after releasing replacement lock: %v", res.err)
+		}
+		if err := res.unlock(); err != nil {
+			t.Fatalf("unlock: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("acquireLock timed out after releasing replacement lock")
+	}
+}
+
+func TestRestrictiveUmaskCreatesLockFile0600(t *testing.T) {
+	ctx := context.Background()
+	s := newTempStore(t, "oauth")
+	if err := os.MkdirAll(s.dir, dirMode); err != nil {
+		t.Fatal(err)
+	}
+
+	old := syscall.Umask(0o200)
+	defer syscall.Umask(old)
+
+	if err := s.Save(ctx, testRecord(testSecret)); err != nil {
+		t.Fatalf("Save under umask 0200: %v", err)
+	}
+	info, err := os.Lstat(s.LockPath())
+	if err != nil {
+		t.Fatalf("stat lock file: %v", err)
+	}
+	if info.Mode().Perm() != fileMode {
+		t.Fatalf("lock file mode = %04o, want %04o", info.Mode().Perm(), fileMode)
+	}
+	if _, err := s.Load(ctx); err != nil {
+		t.Fatalf("Load after Save under umask 0200: %v", err)
 	}
 }
 
