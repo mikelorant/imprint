@@ -1,26 +1,30 @@
 version: "3"
 
+vars:
+  # webengine_nonet leaves the engine without an HTTP client of its own.
+  TAGS: webengine_nonet
+
 tasks:
   build:
     desc: Build pure-Go binaries into bin/
     env:
       CGO_ENABLED: "0"
     cmds:
-      - go build -o bin/ ./cmd/...
+      - go build -tags {{.TAGS}} -o bin/ ./cmd/...
 
   test:
     desc: Run all tests
     env:
       CGO_ENABLED: "0"
     cmds:
-      - go test ./...
+      - go test -tags {{.TAGS}} ./...
 
   vet:
     desc: Run go vet
     env:
       CGO_ENABLED: "0"
     cmds:
-      - go vet ./...
+      - go vet -tags {{.TAGS}} ./...
 
   render:
     desc: Render a package-local document to a PNG with the spike CLI
@@ -32,4 +36,4 @@ tasks:
       CGO_ENABLED: "0"
     cmds:
       - mkdir -p "$(dirname '{{.OUT}}')"
-      - go run ./cmd/spike -dir '{{.DIR}}' -html '{{.HTML}}' -out '{{.OUT}}' {{.CLI_ARGS}}
+      - go run -tags {{.TAGS}} ./cmd/spike -dir '{{.DIR}}' -html '{{.HTML}}' -out '{{.OUT}}' {{.CLI_ARGS}}

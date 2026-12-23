@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-webengine/engine"
+)
+
+// packageHost is the virtual origin a content package is served from. The
+// engine only loads <script src>, fetch() and XHR over http(s), so file: URLs
+// under Engine.FileRoot cannot serve a whole package. The .invalid TLD never
+// resolves (RFC 2606).
+const packageHost = "package.invalid"
+
+// maxAssetBytes bounds a single package file.
+const maxAssetBytes = 16 << 20
+
+type renderOptions struct {
+	Dir     string // package root
+	HTML    string // document path, relative to Dir
+	Width   int
+	Height  int
+	Timeout time.Duration // whole render; scripts get half of it
+}
+
+type renderResult struct {
+	Image *image.RGBA
+	// Refused lists the URLs the render asked for and did not get.
+	Refused []string
+	// Log holds console output and script diagnostics.
+	Log []string
+}
+
+// packageFetcher is the render's only source of bytes: it serves files under
+// the package root and refuses everything else.
+type packageFetcher struct {
+	root *os.Root // refuses ".." and symlinks that leave the root
+
+	mu      sync.Mutex
+	refused []string
+	log     []string
+}
+
+func (p *packageFetcher) read(u *url.URL) ([]byte, error) {
+	data, err := p.readFile(u)
+	if err != nil {
+		p.mu.Lock()
+		p.refused = append(p.refused, u.String())
+		p.mu.Unlock()
+	}
+	return data, err
+}
+
+func (p *packageFetcher) readFile(u *url.URL) ([]byte, error) {
+	if u.Scheme != "http" || u.Host != packageHost {
+		return nil, fmt.Errorf("external network access is disabled: %s", u.Redacted())
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	info, err := p.root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", name, fs.ErrInvalid)
+	}
+	f, err := p.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxAssetBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxAssetBytes {
+		return nil, fmt.Errorf("%s: larger than %d bytes", name, maxAssetBytes)
+	}
+	return data, nil
+}
+
+// fetch is Engine.Fetcher: documents, stylesheets, images and fonts.
+func (p *packageFetcher) fetch(_ context.Context, rawURL string) ([]byte, string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := p.read(u)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, mime.TypeByExtension(path.Ext(u.Path)), nil
+}
+
+// RoundTrip backs Engine.Client, which the engine uses for scripts, fetch()
+// and XHR without consulting Engine.Fetcher.
+func (p *packageFetcher) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet {
+		return nil, fmt.Errorf("method %s is not allowed", req.Method)
+	}
+	data, err := p.read(req.URL)
+	status := http.StatusOK
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		status = http.StatusNotFound
+	case err != nil:
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: status,
+		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
+		Header:     http.Header{"Content-Type": {mime.TypeByExtension(path.Ext(req.URL.Path))}},
+		Body:       io.NopCloser(strings.NewReader(string(data))),
+		Request:    req,
+	}, nil
+}
+
+func (p *packageFetcher) logLine(line string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.log = append(p.log, line)
+}
+
+// render draws the package document at exactly Width x Height. The result
+// carries diagnostics even when the output height is wrong.
+func render(ctx context.Context, opts renderOptions) (renderResult, error) {
+	if opts.Width <= 0 || opts.Height <= 0 || opts.Timeout <= 0 {
+		return renderResult{}, errors.New("width, height and timeout must be positive")
+	}
+	root, err := os.OpenRoot(opts.Dir)
+	if err != nil {
+		return renderResult{}, fmt.Errorf("open package: %w", err)
+	}
+	defer root.Close()
+
+	html, err := root.ReadFile(opts.HTML)
+	if err != nil {
+		return renderResult{}, fmt.Errorf("read document: %w", err)
+	}
+
+	pkg := &packageFetcher{root: root}
+	e := engine.New()
+	e.Fetcher = pkg.fetch
+	e.Client = &http.Client{Transport: pkg}
+	e.JSTimeout = opts.Timeout / 2
+	e.JSLog = pkg.logLine
+	e.PreferredColorScheme = "light" // the engine's own default is dark
+
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+
+	base := (&url.URL{Scheme: "http", Host: packageHost, Path: "/" + path.Clean(opts.HTML)}).String()
+	type outcome struct {
+		img *image.RGBA
+		err error
+	}
+	// Layout and paint do not observe ctx, so a stalled render is abandoned.
+	done := make(chan outcome, 1)
+	go func() {
+		img, _, err := e.RenderHTML(ctx, string(html), base, image.Rect(0, 0, opts.Width, opts.Height))
+		done <- outcome{img, err}
+	}()
+
+	var out outcome
+	select {
+	case out = <-done:
+	case <-ctx.Done():
+		return renderResult{}, fmt.Errorf("render: %w", ctx.Err())
+	}
+	if out.err != nil {
+		return renderResult{}, fmt.Errorf("render: %w", out.err)
+	}
+	if err := ctx.Err(); err != nil {
+		return renderResult{}, fmt.Errorf("render: %w", err)
+	}
+
+	pkg.mu.Lock()
+	defer pkg.mu.Unlock()
+	res := renderResult{Image: out.img, Refused: slices.Clone(pkg.refused), Log: slices.Clone(pkg.log)}
+	if size := out.img.Bounds().Size(); size.X != opts.Width || size.Y != opts.Height {
+		return res, fmt.Errorf("output is %dx%d, want %dx%d", size.X, size.Y, opts.Width, opts.Height)
+	}
+	return res, nil
+}
