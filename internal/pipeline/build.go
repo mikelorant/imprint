@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mikelorant/imprint/internal/compose"
 	"github.com/mikelorant/imprint/internal/config"
+	"github.com/mikelorant/imprint/internal/destination"
 	"github.com/mikelorant/imprint/internal/encode"
 	"github.com/mikelorant/imprint/internal/render"
 	"github.com/mikelorant/imprint/internal/source"
@@ -156,6 +158,39 @@ func buildEncoder(cfg config.RenderConfig, enc config.EncodeConfig) (Encoder, er
 		Height:  cfg.Height,
 		Palette: palette,
 	}, nil
+}
+
+// buildDestination constructs the Deliver stage and expands its variables.
+// Destination URLs are secret and are never quoted in errors.
+func buildDestination(opts Options, cfg *config.DestinationConfig, lookup func(string) (string, bool)) (Destination, error) {
+	if cfg == nil {
+		return nil, stageErr(StageDeliver, errors.New("destination is not configured"))
+	}
+	switch cfg.Type {
+	case "file":
+		path, err := config.ExpandEnv(cfg.Path, lookup)
+		if err != nil {
+			return nil, stageErr(StageDeliver, fmt.Errorf("destination.path: %w", err))
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(opts.PackageDir, path)
+		}
+		return destination.File{Path: path}, nil
+	case "stdout":
+		return destination.Stdout{Writer: opts.Stdout}, nil
+	case "http":
+		target, err := cfg.ExpandURL(lookup)
+		if err != nil {
+			return nil, stageErr(StageDeliver, fmt.Errorf("destination.url: %w", err))
+		}
+		var timeout time.Duration
+		if cfg.Timeout != nil {
+			timeout = cfg.Timeout.Duration
+		}
+		return destination.HTTP{URL: target, Timeout: timeout}, nil
+	default:
+		return nil, stageErr(StageDeliver, errors.New("unsupported destination type"))
+	}
 }
 
 func readPackageFile(packageDir, path string, maxBytes int64) ([]byte, error) {

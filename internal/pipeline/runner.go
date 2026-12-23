@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/mikelorant/imprint/internal/compose"
 	"github.com/mikelorant/imprint/internal/config"
+	"github.com/mikelorant/imprint/internal/destination"
 	"github.com/mikelorant/imprint/internal/encode"
 	"github.com/mikelorant/imprint/internal/transform"
 )
@@ -115,6 +117,44 @@ func Render(ctx context.Context, opts Options) (encode.Artifact, error) {
 		return encode.Artifact{}, err
 	}
 	return renderWithConfig(ctx, opts, cfg)
+}
+
+// Run executes all pipeline stages. When dryRun is true it never requires or
+// expands the configured destination, and only writes to outPath if provided.
+// When dryRun is false it validates and expands the destination before Acquire,
+// rejects outPath, and delivers only after all earlier stages succeed.
+func Run(ctx context.Context, opts Options, dryRun bool, outPath string) error {
+	cfg, err := loadConfig(opts.PackageDir)
+	if err != nil {
+		return err
+	}
+	var dest Destination
+	if dryRun {
+		if outPath != "" {
+			dest = destination.File{Path: outPath}
+		}
+	} else {
+		if outPath != "" {
+			return stageErr(StageDeliver, errors.New("output path is only valid with --dry-run"))
+		}
+		dest, err = buildDestination(opts, cfg.Destination, envLookup(opts))
+		if err != nil {
+			return err
+		}
+	}
+	artifact, err := renderWithConfig(ctx, opts, cfg)
+	if err != nil {
+		return err
+	}
+	if dest == nil {
+		return nil
+	}
+	logStage(opts.Logger, ctx, StageDeliver, "start", "bytes", len(artifact.Bytes))
+	if err := dest.Deliver(ctx, artifact); err != nil {
+		return stageErr(StageDeliver, err)
+	}
+	logStage(opts.Logger, ctx, StageDeliver, "done")
+	return nil
 }
 
 func renderWithConfig(ctx context.Context, opts Options, cfg config.Config) (encode.Artifact, error) {
