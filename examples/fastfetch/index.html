@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="screen">
+    <div id="header">
+      <div id="title"></div>
+      <div id="subtitle">SYSTEM STATUS</div>
+    </div>
+    <div id="specs"></div>
+    <div id="meters"></div>
+  </div>
+  <script>
+    window.data = {{ .Data }};
+    window.renderContext = {{ .Context }};
+  </script>
+  <script>
+    (function () {
+      var data = window.data || {};
+      var titleEl = document.getElementById("title");
+      titleEl.textContent = data.title || "SYSTEM";
+
+      var specsEl = document.getElementById("specs");
+      var rows = [
+        ["OS", data.os],
+        ["Host", data.host],
+        ["Kernel", data.kernel],
+        ["Uptime", data.uptime],
+        ["Shell", data.shell],
+        ["CPU", data.cpu],
+        ["GPU", data.gpu],
+        ["Display", data.display],
+        ["Battery", data.battery]
+      ];
+      rows.forEach(function (pair) {
+        if (!pair[1]) return;
+        var row = document.createElement("div");
+        row.className = "row";
+
+        var label = document.createElement("div");
+        label.className = "label";
+        label.textContent = pair[0];
+
+        var value = document.createElement("div");
+        value.className = "value";
+        value.textContent = pair[1];
+
+        row.appendChild(label);
+        row.appendChild(value);
+        specsEl.appendChild(row);
+      });
+
+      var metersEl = document.getElementById("meters");
+      function addMeter(heading, meter) {
+        if (!meter || typeof meter.pct !== "number") return;
+        var pct = Math.max(0, Math.min(100, meter.pct));
+
+        var card = document.createElement("div");
+        card.className = "meter";
+
+        var top = document.createElement("div");
+        top.className = "meter-top";
+
+        var name = document.createElement("span");
+        name.className = "meter-name";
+        name.textContent = heading;
+
+        var info = document.createElement("span");
+        info.className = "meter-info";
+        info.textContent = meter.label || (pct + "%");
+
+        top.appendChild(name);
+        top.appendChild(info);
+
+        var track = document.createElement("div");
+        track.className = "meter-track";
+
+        var fill = document.createElement("div");
+        fill.className = "meter-fill";
+        fill.style.width = pct + "%";
+
+        track.appendChild(fill);
+        card.appendChild(top);
+        card.appendChild(track);
+        metersEl.appendChild(card);
+      }
+
+      addMeter("MEMORY", data.memory);
+      addMeter("DISK (" + ((data.disk && data.disk.mountpoint) || "/") + ")", data.disk);
+    })();
+  </script>
+</body>
+</html>

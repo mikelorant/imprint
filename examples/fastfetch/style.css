@@ -1,0 +1,134 @@
+/* Kept at the package root: the engine resolves url() against the document. */
+@font-face { font-family: FastfetchRoboto; font-weight: 400; src: url(assets/Roboto-Regular.ttf); }
+@font-face { font-family: FastfetchRoboto; font-weight: 700; src: url(assets/Roboto-Bold.ttf); }
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 800px;
+  height: 480px;
+  overflow: hidden;
+  background: #ffffff;
+  color: #000000;
+  font-family: FastfetchRoboto, sans-serif;
+}
+
+#screen {
+  width: 800px;
+  height: 480px;
+  padding: 28px 36px 24px 36px;
+  overflow: hidden;
+}
+
+#header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: 3px solid #000000;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+#title {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 30px;
+  max-width: 560px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#subtitle {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #555555;
+  white-space: nowrap;
+}
+
+#specs {
+  margin-bottom: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid #aaaaaa;
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.label {
+  width: 112px;
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #555555;
+  text-transform: uppercase;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+.value {
+  flex: 1;
+  min-width: 0;
+  color: #000000;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#meters {
+  display: flex;
+  gap: 24px;
+  padding-top: 12px;
+  border-top: 2px solid #000000;
+}
+
+.meter {
+  flex: 1;
+  min-width: 0;
+}
+
+.meter-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.meter-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #000000;
+  white-space: nowrap;
+}
+
+.meter-info {
+  font-size: 13px;
+  color: #555555;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meter-track {
+  width: 100%;
+  height: 16px;
+  background: #aaaaaa;
+  border: 2px solid #000000;
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  background: #000000;
+}

@@ -1,0 +1,219 @@
+[
+  {
+    "type": "Title",
+    "result": {
+      "userId": 1000,
+      "userName": "demo",
+      "fullUserName": "Demo User",
+      "hostName": "workstation-01",
+      "homeDir": "/home/demo",
+      "exePath": "/usr/bin/fastfetch",
+      "userShell": "/bin/sh",
+      "pid": 1234,
+      "cwd": "/tmp"
+    }
+  },
+  {
+    "type": "Break",
+    "error": "Module disabled"
+  },
+  {
+    "type": "OS",
+    "result": {
+      "buildID": "26B100",
+      "codename": "Horizon",
+      "id": "exampleos",
+      "idLike": "unix",
+      "name": "ExampleOS",
+      "prettyName": "ExampleOS 15.0 (Horizon)",
+      "variant": "",
+      "variantID": "",
+      "version": "15.0",
+      "versionID": "15.0"
+    }
+  },
+  {
+    "type": "Host",
+    "result": {
+      "family": "Workstation",
+      "name": "ExampleBox Pro (Model X1)",
+      "version": "1.0",
+      "sku": "EX-001",
+      "vendor": "Example Corp",
+      "serial": "SYNTH0000000",
+      "uuid": "00000000-0000-0000-0000-000000000000"
+    }
+  },
+  {
+    "type": "Kernel",
+    "result": {
+      "architecture": "arm64",
+      "name": "ExampleKernel",
+      "release": "6.12.0",
+      "version": "ExampleKernel 6.12.0",
+      "pageSize": 16384
+    }
+  },
+  {
+    "type": "Uptime",
+    "result": {
+      "uptime": 310920000,
+      "bootTime": "2026-12-19T10:00:00Z"
+    }
+  },
+  {
+    "type": "DE",
+    "error": "No desktop environment found"
+  },
+  {
+    "type": "Shell",
+    "result": {
+      "exe": "zsh",
+      "exeName": "zsh",
+      "exePath": "/bin/zsh",
+      "pid": 1200,
+      "ppid": 1100,
+      "processName": "zsh",
+      "prettyName": "zsh",
+      "version": "5.9",
+      "tty": null
+    }
+  },
+  {
+    "type": "Display",
+    "result": [
+      {
+        "id": 1,
+        "name": "Studio Display",
+        "primary": true,
+        "output": {
+          "width": 2560,
+          "height": 1440,
+          "refreshRate": 60,
+          "drrStatus": null,
+          "dpi": 110
+        },
+        "scaled": {
+          "width": 2560,
+          "height": 1440
+        },
+        "preferred": {
+          "width": 2560,
+          "height": 1440,
+          "refreshRate": 60
+        },
+        "physical": {
+          "width": 597,
+          "height": 336
+        },
+        "rotation": 0,
+        "bitDepth": 8,
+        "hdrStatus": "Off",
+        "type": "External",
+        "manufactureDate": {
+          "year": 2025,
+          "week": 10
+        },
+        "serial": "SYNTH-DISP-1",
+        "platformApi": "Synthetic"
+      }
+    ]
+  },
+  {
+    "type": "CPU",
+    "result": {
+      "cpu": "Example Silicon E2",
+      "vendor": "Example Corp",
+      "packages": 1,
+      "cores": {
+        "physical": 12,
+        "logical": 12,
+        "online": 12
+      },
+      "frequency": {
+        "base": 3200,
+        "max": 4000
+      },
+      "coreTypes": [
+        {
+          "count": 8,
+          "freq": 4000
+        },
+        {
+          "count": 4,
+          "freq": 2800
+        }
+      ],
+      "temperature": null,
+      "march": "arm64",
+      "numaNodes": null
+    }
+  },
+  {
+    "type": "GPU",
+    "result": [
+      {
+        "index": 0,
+        "coreCount": 16,
+        "coreUsage": 0,
+        "memory": {
+          "dedicated": {
+            "total": null,
+            "used": null
+          },
+          "shared": {
+            "total": 34359738368,
+            "used": 13314398617
+          },
+          "type": null
+        },
+        "driver": "Synthetic",
+        "name": "Example Graphics 16",
+        "temperature": null,
+        "type": "Integrated",
+        "vendor": "Example Corp",
+        "platformApi": "Synthetic",
+        "frequency": 1400,
+        "deviceId": 1,
+        "pcieSpeed": null
+      }
+    ]
+  },
+  {
+    "type": "Memory",
+    "result": {
+      "total": 34359738368,
+      "used": 13314398617
+    }
+  },
+  {
+    "type": "Disk",
+    "result": [
+      {
+        "bytes": {
+          "free": 268435456000,
+          "total": 536870912000
+        },
+        "files": {
+          "total": 1000000,
+          "used": 250000
+        },
+        "filesystem": "ext4",
+        "mountpoint": "/",
+        "mountFrom": "/dev/disk0",
+        "name": "Root",
+        "volumeType": ["Regular"],
+        "createTime": "2026-01-01T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "type": "Battery",
+    "result": [
+      {
+        "capacity": 84,
+        "status": "Discharging"
+      }
+    ]
+  }
+]

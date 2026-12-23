@@ -1,0 +1,32 @@
+version: 1
+name: fastfetch
+
+source:
+  type: exec
+  command: fastfetch
+  args: ["--format", "json"]
+  timeout: 10s
+
+transform:
+  type: jq
+  file: transform.jq
+
+render:
+  type: html
+  backend: webengine
+  template: index.html
+  width: 800
+  height: 480
+  javascript: true
+  timeout: 15s
+
+encode:
+  format: png
+  bit_depth: 2
+  palette: ["#ffffff", "#aaaaaa", "#555555", "#000000"]
+  dithering: none
+  overflow: error
+
+destination:
+  type: file
+  path: out/fastfetch.png
