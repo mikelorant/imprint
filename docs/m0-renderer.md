@@ -62,8 +62,8 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 37 pass, 7 skip |
-| linux/arm64 | 37 pass, 7 skip; golden image identical (0 pixels differ) |
+| darwin/arm64 | 37 pass, 10 skip |
+| linux/arm64 | 37 pass, 10 skip; golden image identical (0 pixels differ) |
 | linux/amd64 | Built only, not run |
 
 The ten skips are the engine findings for ES modules, stylesheet-relative
