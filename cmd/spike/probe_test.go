@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -357,6 +358,9 @@ func TestProbeSecondInfiniteLoop(t *testing.T) {
 	})
 	took := time.Since(start)
 	t.Logf("returned after %v with error %v", took, err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want %v", err, context.DeadlineExceeded)
+	}
 	if took > timeout+2*time.Second {
 		t.Errorf("render took %v, want about %v", took, timeout)
 	}

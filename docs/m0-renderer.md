@@ -62,12 +62,13 @@ single samples.
 
 | Platform | Result |
 | --- | --- |
-| darwin/arm64 | 34 pass, 3 skip |
-| linux/arm64 | 34 pass, 3 skip; golden image identical (0 pixels differ) |
+| darwin/arm64 | 37 pass, 5 skip |
+| linux/arm64 | 37 pass, 5 skip; golden image identical (0 pixels differ) |
 | linux/amd64 | Built only, not run |
 
-The three skips are the engine findings for ES modules, stylesheet-relative
-font URLs and inline `@import`.
+The five skips are the engine findings for ES modules, stylesheet-relative
+font URLs, inline `@import` and the source-map file read (external script and
+`eval`).
 
 ### Comparison with the legacy renderer
 
@@ -136,7 +137,8 @@ for a CLI that renders once and exits, but not for a long-running process.
 - Content packages use classic scripts, a root-level stylesheet and `<link>`.
 - Draw pixel-exact graphics as positioned boxes; do not depend on SVG.
 - Serve only regular files inside the package, up to 16 MiB each, through
-  `os.Root`. Refuse all other URLs and every method but GET.
+  `os.Root`. Refuse all other URLs and every method but GET. A non-GET
+  request is not listed among the refused URLs.
 - Treat packages as trusted code. This is not a sandbox.
 - Quantise to the four shades without dithering and write a 2-bit indexed
   PNG.
@@ -153,7 +155,8 @@ for a CLI that renders once and exits, but not for a long-running process.
 - Fewer than two readings draws "Not enough readings" and exits 0; the legacy
   renderer returns an error.
 - A zero value range is widened by 5 instead of dividing by zero.
-- Readings without a finite timestamp and value are silently dropped.
+- Readings without a finite timestamp and value, or with a value beyond
+  ±1000, are silently dropped.
 - Text is not kerned. The legacy renderer applies the font's kerning, which
   changes nothing in this fixture's image; other text could differ.
 
@@ -176,8 +179,9 @@ for a CLI that renders once and exits, but not for a long-running process.
 - Timings and memory on Linux, and on small hardware.
 - Real Withings data, the Withings CLI, LaraPaper upload and display on a
   TRMNL device.
-- Blocking of WebSocket, EventSource and worker requests: no test covers
-  them.
+- Blocking of worker and `import()` requests: no test covers them.
+  WebSocket and EventSource need no blocking, as this engine's `window` has
+  neither.
 - Memory or script allocation limits: none are set by the spike.
 - Other history lengths, timezones and daylight-saving edges against the
   legacy renderer.

@@ -133,6 +133,14 @@ func TestWeightPreview(t *testing.T) {
 				want(t, x, y, index)
 				want(t, x+80, y, indexWhite) // May
 			}
+			// June's band starts at x=225, off the 4px tile grid.
+			for x := 240; x < 244; x++ {
+				index := uint8(indexWhite)
+				if (x+y)%4 == 0 {
+					index = indexLightGrey
+				}
+				want(t, x, y, index)
+			}
 		}
 	})
 	t.Run("month boundaries", func(t *testing.T) {
@@ -221,8 +229,37 @@ func renderReadings(t *testing.T, readings ...string) renderResult {
 }
 
 func reading(day int, value float64) string {
-	return fmt.Sprintf(`{"timestamp":%d,"value":%g}`,
-		time.Date(2026, time.December, day, 0, 0, 0, 0, time.UTC).Unix(), value)
+	return readingAt(time.Date(2026, time.December, day, 0, 0, 0, 0, time.UTC), value)
+}
+
+func readingAt(at time.Time, value float64) string {
+	return fmt.Sprintf(`{"timestamp":%d,"value":%g}`, at.Unix(), value)
+}
+
+// blackPixels counts the black pixels in r.
+func blackPixels(img *image.RGBA, r image.Rectangle) int {
+	n := 0
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if img.RGBAAt(x, y) == black {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// wantEndpointLabels checks for text above each end of a series whose first
+// and last points are at the given heights.
+func wantEndpointLabels(t *testing.T, img *image.RGBA, first, last int) {
+	t.Helper()
+	for _, r := range []image.Rectangle{
+		image.Rect(72, first-18, 104, first-1), image.Rect(726, last-18, 758, last-1),
+	} {
+		if blackPixels(img, r) == 0 {
+			t.Errorf("no endpoint label in %v", r)
+		}
+	}
 }
 
 func TestWeightUnusableAndOldReadingsAreIgnored(t *testing.T) {
@@ -235,6 +272,9 @@ func TestWeightUnusableAndOldReadingsAreIgnored(t *testing.T) {
 		`null`,
 		`{"timestamp":1e300,"value":80}`,
 		`{"timestamp":1743465600,"value":120}`, // April 2025, before the history window
+		reading(10, 1e300),
+		reading(11, -1e300),
+		reading(12, 1001),
 		reading(1, 81))
 	if len(want.Log) != 0 || len(got.Log) != 0 {
 		t.Fatalf("script log: %q, %q", want.Log, got.Log)
@@ -244,14 +284,61 @@ func TestWeightUnusableAndOldReadingsAreIgnored(t *testing.T) {
 	}
 }
 
+// The latest reading is in December, so the window opens at midnight on 1 April
+// in the render timezone, which is still 31 March in UTC.
+func TestWeightHistoryCutoff(t *testing.T) {
+	sydney, err := time.LoadLocation(weightTimezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Date(2026, time.April, 1, 0, 0, 0, 0, sydney)
+	without := renderReadings(t, reading(1, 81), reading(20, 79))
+	on := renderReadings(t, readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
+	before := renderReadings(t, readingAt(cutoff.Add(-time.Second), 120),
+		readingAt(cutoff, 83), reading(1, 81), reading(20, 79))
+	if bytes.Equal(on.Image.Pix, without.Image.Pix) {
+		t.Error("the reading on the cutoff was dropped")
+	}
+	if !bytes.Equal(before.Image.Pix, on.Image.Pix) {
+		t.Error("the reading before the cutoff was drawn")
+	}
+}
+
+// Rounding must match the legacy renderer's "%.1f", including exact ties.
+func TestWeightFormatMatchesGo(t *testing.T) {
+	values := []float64{
+		80.25, -0.25, 0.25, 0.75, -0.75, 80.75, -1.25, 999.75, // ties
+		80.35, 80.15, 0.05, -0.05, -0.04, 79.96, 80, 0, // not ties
+	}
+	chart, err := os.ReadFile(weightDir + "/chart.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, want := make([]string, len(values)), make([]string, len(values))
+	for i, v := range values {
+		list[i], want[i] = fmt.Sprint(v), fmt.Sprintf("%.1f", v)
+	}
+	res := renderPackage(t, writeFiles(t, map[string]string{
+		"chart.js": string(chart),
+		"index.html": `<style>body { margin: 0 } #chart div { position: absolute; line-height: 10px }</style><div id="chart"></div><script>window.renderContext = {generatedAt: 0};</script>
+<script src="chart.js"></script>
+<script>console.log([` + strings.Join(list, ",") + `].map(window.formatTenths).join(" "));</script>`,
+	}), "index.html")
+	line := "log: " + strings.Join(want, " ")
+	if !slices.ContainsFunc(res.Log, func(got string) bool { return strings.TrimSpace(got) == line }) {
+		t.Errorf("formatted %v as %q, want %q", values, res.Log, line)
+	}
+}
+
 func TestWeightZeroValueSpan(t *testing.T) {
 	res := renderReadings(t, reading(1, 80), reading(20, 80))
 	if len(res.Log) != 0 {
 		t.Fatalf("script log: %q", res.Log)
 	}
-	// The range widens to 80-85, so the flat series lies on the bottom axis.
+	// The range widens to 80-85: a top gridline appears, and the flat series
+	// and its labels sit at the bottom.
 	wantPixel(t, res.Image, 400, 64, black)
-	wantPixel(t, res.Image, 400, 426, black)
+	wantEndpointLabels(t, res.Image, 426, 426)
 }
 
 func TestWeightRepeatedTimestamps(t *testing.T) {
@@ -259,8 +346,18 @@ func TestWeightRepeatedTimestamps(t *testing.T) {
 	if len(res.Log) != 0 {
 		t.Fatalf("script log: %q", res.Log)
 	}
-	// No time span: both readings are drawn at the left axis.
-	wantPixel(t, res.Image, 64, 200, black)
+	// No time span: both readings are drawn at the left axis, so the plot holds
+	// no series ink, only a label at each value (81 kg and 84 kg on 80-85).
+	wantEndpointLabels(t, res.Image, 354, 137)
+	if n := blackPixels(res.Image, image.Rect(110, 65, 700, 425)); n != 0 {
+		t.Errorf("%d black pixels inside the plot, want 0", n)
+	}
+	// The header, with the change between the two, matches a spread-out series.
+	spread := renderReadings(t, reading(1, 81), reading(20, 84)).Image
+	header := spread.PixOffset(0, 60)
+	if !bytes.Equal(res.Image.Pix[:header], spread.Pix[:header]) {
+		t.Error("header differs from that of the same values a few weeks apart")
+	}
 }
 
 func TestWeightTooFewReadings(t *testing.T) {

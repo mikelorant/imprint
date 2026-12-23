@@ -4,6 +4,8 @@
 (function () {
   var HISTORY_MONTHS = 8;
   var GRID_STEP = 5;
+  // Larger magnitudes are not weights, and would draw gridlines without end.
+  var VALUE_LIMIT = 1000;
   var LEFT = 64, RIGHT = 768, TOP = 64, BOTTOM = 426;
   var PLOT_WIDTH = RIGHT - LEFT, PLOT_HEIGHT = BOTTOM - TOP;
   // Distance from the top of a line box to its baseline, as laid out, and from
@@ -49,8 +51,9 @@
     return advances[key];
   }
 
-  // text places content as the legacy renderer's drawTTF(x, y) did, one
-  // character per box and without kerning. align is the fraction of the text's
+  // text places content where the legacy renderer's drawTTF(x, y) did, one
+  // character per box. Unlike drawTTF, which kerns, the port omits kerning on
+  // purpose. align is the fraction of the text's
   // width that lies left of x: 0, 0.5 or 1.
   function text(style, x, y, content, align) {
     var characters = Array.from(String(content));
@@ -70,12 +73,24 @@
     return readings.filter(function (r) { return r.at >= cutoff; });
   }
 
-  // usableReadings drops entries without a finite timestamp (in seconds) and
-  // value, and sorts the rest. Repeated timestamps are kept, as before.
+  // formatTenths is Go's "%.1f": toFixed(1) differs only on an exact binary tie
+  // (an odd number of quarters), which it rounds away from zero, not to even.
+  function formatTenths(value) {
+    if (Number.isInteger(value * 4) && !Number.isInteger(value * 2)) {
+      var below = Math.floor(value * 10);
+      value = (below % 2 === 0 ? below : below + 1) / 10;
+    }
+    return value.toFixed(1);
+  }
+  window.formatTenths = formatTenths; // for the tests
+
+  // usableReadings drops entries without a finite timestamp (in seconds) and a
+  // value within VALUE_LIMIT, and sorts the rest. Repeated timestamps are kept, as before.
   function usableReadings(data) {
     var readings = (data && data.readings) || [];
     return readings.filter(function (r) {
       return r && Number.isFinite(r.timestamp) && Number.isFinite(r.value) &&
+        Math.abs(r.value) <= VALUE_LIMIT &&
         Number.isFinite(new Date(r.timestamp * 1000).getTime());
     }).map(function (r) {
       return { at: new Date(r.timestamp * 1000), value: r.value };
@@ -166,7 +181,7 @@
 
     text("body", LEFT, 34, monthAndYear(first.at) + " \u2014 " + monthAndYear(last.at), 0);
     var change = last.value - first.value;
-    text("body", RIGHT, 34, (change >= 0 ? "+" : "") + change.toFixed(1) + " " + unit, 1);
+    text("body", RIGHT, 34, (change >= 0 ? "+" : "") + formatTenths(change) + " " + unit, 1);
 
     drawMonthBands(points, xAt);
 
@@ -187,8 +202,8 @@
       }
     });
 
-    text("body", LEFT + 8, yAt(first.value) - 18, first.value.toFixed(1), 0);
-    text("body", RIGHT - 42, yAt(last.value) - 18, last.value.toFixed(1), 0);
+    text("body", LEFT + 8, yAt(first.value) - 18, formatTenths(first.value), 0);
+    text("body", RIGHT - 42, yAt(last.value) - 18, formatTenths(last.value), 0);
   }
 
   draw();
