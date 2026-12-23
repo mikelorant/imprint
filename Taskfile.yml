@@ -26,6 +26,18 @@ tasks:
     cmds:
       - go vet -tags {{.TAGS}} ./...
 
+  preview:
+    desc: Render the weight fixture to bin/weight.png
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - mkdir -p bin
+      - >-
+        go run -tags {{.TAGS}} ./cmd/spike -dir examples/weight
+        -data examples/weight/fixtures/input.json
+        -generated-at 2026-12-23T14:00:00+11:00 -timezone Australia/Sydney
+        -out bin/weight.png
+
   render:
     desc: Render a package (default the feature probe) to a PNG
     vars:

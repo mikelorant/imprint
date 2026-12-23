@@ -10,8 +10,6 @@ import (
 	"os"
 	"time"
 	_ "time/tzdata" // -timezone must work on hosts without a zone database
-
-	"github.com/go-webengine/engine"
 )
 
 func main() {
@@ -59,7 +57,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	data, err := engine.EncodePNG(res.Image)
+	data, err := encodePNG(res.Image)
 	if err != nil {
 		return fmt.Errorf("encode PNG: %w", err)
 	}
